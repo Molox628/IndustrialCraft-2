@@ -1587,3 +1587,6 @@ assets/ic2/textures/item/world/irrigation.png	assets/ic2/textures/items/tfbp/irr
 assets/ic2/textures/item/world/mushroom.png	assets/ic2/textures/items/tfbp/mushroom.png	433	41a91ae37e9284184fb9da24f5388cb8c1a081a6b2f73c9e4a9f6815f9a4457c
 assets/ic2/textures/item/wrench.png	assets/ic2/textures/items/tool/wrench.png	366	785caf9da622826b33a7a5fad65465b05c502140592253a6ff98d80e62181f4b
 assets/ic2/textures/item/wrench_new.png	assets/ic2/textures/items/tool/wrench.png	366	785caf9da622826b33a7a5fad65465b05c502140592253a6ff98d80e62181f4b
+assets/minecraft/textures/block/copper_block.png	assets/ic2/textures/blocks/resource/copper_block.png	610	02b99d1daf36a673eb00c2dd55177d20856479c3cb1e9d56a3e037b2646d444c
+assets/minecraft/textures/block/copper_ore.png	assets/ic2/textures/blocks/resource/copper_ore.png	716	671b2cad90f06e0cb1ecccbf087d0960d8d66f76aa339684b53c99f42df62bc8
+assets/minecraft/textures/item/copper_ingot.png	assets/ic2/textures/items/resource/ingot/copper.png	574	d315b527a1434342670ea2600735d8f2f177e853a830a3bd0876cca8d259cac5

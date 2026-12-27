@@ -1,6 +1,7 @@
 package ic2.port.neoforge;
 
 import ic2.port.client.MachineScreen;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 
@@ -8,8 +9,20 @@ import net.neoforged.fml.common.Mod;
 public final class NeoClient {
     public NeoClient(net.neoforged.bus.api.IEventBus bus) {
         bus.addListener(NeoClient::registerColors);
+        // Preserve the extra NeoForge attributes when assigning the charge's local tint.
+        ic2.port.devices.ChargeRenderer.setTintQuad(q -> {
+            var m = q.materialInfo();
+            var material = new BakedQuad.MaterialInfo(m.sprite(), m.layer(), m.itemRenderType(),
+                    m.itemGlintRenderType(), m.itemGlintSpecialRenderType(),
+                    q.direction() == net.minecraft.core.Direction.UP ? 1 : 0, m.shadeDirectionOverride(),
+                    m.lightEmission(), m.ambientOcclusion());
+            return new BakedQuad(q.position0(), q.position1(), q.position2(), q.position3(),
+                    q.packedUV0(), q.packedUV1(), q.packedUV2(), q.packedUV3(), q.direction(), material,
+                    q.bakedNormals(), q.bakedColors());
+        });
         ic2.port.client.ClientAssets.register();
         MachineScreen.register();
+        ic2.port.transport.BlockDebris.sourcePosition(net.minecraft.core.particles.BlockParticleOption::getPos);
         ic2.port.client.IndustrialTooltip.register();
         ic2.port.client.CellTooltip.register();
         bus.addListener((net.neoforged.neoforge.registries.RegisterEvent event) ->

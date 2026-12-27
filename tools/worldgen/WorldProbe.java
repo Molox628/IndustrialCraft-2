@@ -16,7 +16,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 /** Installed only in a disposable server. Observe generated terrain before any interaction. */
 public final class WorldProbe {
@@ -77,7 +79,9 @@ public final class WorldProbe {
         var progression=late ? new LateGame(level,radius) : Files.exists(Path.of("supplies.scratch")) ? new NaturalProgression(level) : null;
         var names=new IdentityHashMap<BlockState,String>();
         boolean compare=Files.exists(Path.of("migration.scratch"));
+        boolean grove=Files.exists(Path.of("grove.scratch"));
         var stored=new ArrayList<String>();
+        var resources=new ArrayList<String>();
         int[][] heights = new int[level.getHeight()][NAMES.length];
         int offset=Files.exists(Path.of("offset.txt")) ? Integer.parseInt(Files.readString(Path.of("offset.txt"))) : 0;
         for (int x=offset-radius; x<=offset+radius; x++) for (int z=-radius; z<=radius; z++) {
@@ -104,6 +108,19 @@ public final class WorldProbe {
                     if (compare && (k>=0 && k<=3 || k==7 || k==8)) {
                         stored.add((16*x+(i&15))+"\t"+(level.getMinY()+y)+"\t"+(16*z+(i>>>4))+"\t"+state);
                     }
+                    if (grove) {
+                        String name=switch (k) {
+                            case 0,1,2,3 -> NAMES[k];
+                            case 7 -> "plain_y";
+                            case 8 -> "wet_"+state.getValue(BlockStateProperties.HORIZONTAL_FACING).getSerializedName();
+                            case -1 -> state.is(Blocks.SNOW) ? "snow" :
+                                    BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals("ic2:rubber_leaves")
+                                            ? "leaves" : null;
+                            default -> null;
+                        };
+                        if (name!=null)
+                            resources.add((16*x+(i&15))+"\t"+(level.getMinY()+y)+"\t"+(16*z+(i>>>4))+"\t"+name);
+                    }
                     if (k!=-2) { tops[i]=k; topHeight[i]=y; }
                     if (k>=0) { counts[k]++; heights[y][k]++; }
                     if (k==8) {
@@ -128,6 +145,7 @@ public final class WorldProbe {
         for (int i=0; i<heights.length; i++) row("height\t"+(level.getMinY()+i)+"\t0\t-",heights[i]);
         Files.write(Path.of("world.tsv"),rows);
         if (compare) Files.write(Path.of("stored.tsv"),stored);
+        if (grove) Files.write(Path.of("resources.tsv"),resources);
         if (Files.exists(Path.of("mixed.scratch"))) mixed(level);
         if (progression!=null) progression.run(wet);
     }

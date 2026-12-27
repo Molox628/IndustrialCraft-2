@@ -244,6 +244,28 @@ final class WiringProbe extends Player {
         rotor.setItem(0, item("rotor_wood", 1));
         tick(rotor.getType());
     }
+    private void verifyRotorView(RotorEntity rotor) {
+        var access=world.registryAccess();
+        var view=rotor.getUpdateTag(access);
+        var packet=rotor.getUpdatePacket().getTag();
+        var saved=rotor.saveWithoutMetadata(access);
+        float rate=(float)Math.clamp((rotor.strength()-10)/60,0,2);
+        check(!saved.contains("rotorRate") && !saved.contains("rotorView"),"display data on disk");
+        check(packet.equals(view) && !view.contains("Items"),"rotor update "+packet);
+        check(view.getFloatOr("rotorRate",0)==rate && view.contains("rotorRate")==(rate!=0)
+                && view.getFloatOr("speed",Float.NaN)==50*rate,"wind coefficient "+view);
+        var restored=(RotorEntity)rotor.getType().create(POS,state());
+        restored.setLevel(world);
+        saved.putFloat("rotorRate",.33f);
+        saved.putString("rotorView","ignored-client-value");
+        restored.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(
+                net.minecraft.util.ProblemReporter.DISCARDING,access,saved));
+        var next=restored.getUpdateTag(access);
+        check(!next.contains("rotorRate") && next.getFloatOr("speed",Float.NaN)==rate*50
+                && ItemStack.matches(rotor.getItem(0),restored.getItem(0)),"restored windmill "+next);
+        System.out.println("IC2_ROTOR_VIEW_PASS rate="+rate+" saved=false");
+    }
+
     private void windMeter() {
         var meter = item("wind_meter", 1);
         var event = InteractionEvent.RIGHT_CLICK_BLOCK.invoker();
@@ -265,6 +287,7 @@ final class WiringProbe extends Player {
                 && EnergizedItem.charge(meter) == 150, "overlapping windmills " + readout);
         world.removeBlock(POS.south(), false);
         sampleRotor(rotor);
+        verifyRotorView(rotor);
         event.click(this, MAIN_HAND, POS, SOUTH);
         check((readout.equals("ic2.wind_meter.info.effective") || readout.equals("ic2.wind_meter.info.obstructed"))
                 && EnergizedItem.charge(meter) == 100, "rotor reading " + readout);

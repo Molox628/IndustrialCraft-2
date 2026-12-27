@@ -5,6 +5,7 @@ import dev.architectury.registry.client.level.entity.EntityRendererRegistry;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.object.boat.BoatModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.AbstractBoatRenderer;
@@ -21,6 +22,25 @@ public final class BoatClient {
                 context -> new Renderer(context, hull)));
     }
 
+    private static final class HullModel extends BoatModel {
+        private final ModelPart left;
+        private final ModelPart right;
+
+        HullModel(ModelPart root) {
+            super(root);
+            left = root.getChild("left_paddle");
+            right = root.getChild("right_paddle");
+        }
+
+        @Override public void setupAnim(BoatRenderState state) {
+            super.setupAnim(state);
+            left.xRot = PaddleCycle.pitch(state.rowingTimeLeft);
+            left.yRot = PaddleCycle.yaw(state.rowingTimeLeft, false);
+            right.xRot = PaddleCycle.pitch(state.rowingTimeRight);
+            right.yRot = PaddleCycle.yaw(state.rowingTimeRight, true);
+        }
+    }
+
     /** Original IC2 boat skins on the current animated two-paddle hull. */
     private static final class Renderer extends AbstractBoatRenderer {
         private final BoatModel boat;
@@ -28,7 +48,8 @@ public final class BoatClient {
 
         Renderer(EntityRendererProvider.Context context, Hull hull) {
             super(context, Identifier.fromNamespaceAndPath("ic2", "textures/entity/boat/" + hull.name + ".png"));
-            boat = new BoatModel(context.bakeLayer(ModelLayers.OAK_BOAT));
+            shadowRadius = .5f;
+            boat = new HullModel(context.bakeLayer(ModelLayers.OAK_BOAT));
             water = new Model.Simple(context.bakeLayer(ModelLayers.BOAT_WATER_PATCH), ignored -> RenderTypes.waterMask());
         }
 

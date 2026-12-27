@@ -27,10 +27,16 @@ public final class CellTooltip {
                         : Math.clamp(data.getIntOr("ic2Tank",0),0,jet?30000:80000);
                 fluid=jet ? "ic2:biogas" : "ic2:construction_foam";
             } else return;
-            if (amount==0) lines.add(Component.translatable("ic2.cell.empty"));
+            boolean pack=id.equals("jetpack") || id.equals("cf_pack");
+            if (pack && !flag.isAdvanced() && stack.has(DataComponents.UNBREAKABLE)) {
+                int marker=lines.lastIndexOf(Component.translatable("item.unbreakable").withStyle(net.minecraft.ChatFormatting.BLUE));
+                if (marker>0) lines.remove(marker);
+            }
+            int index=pack && !lines.isEmpty() ? 1 : lines.size();
+            if (amount==0) lines.add(index,Component.translatable("ic2.cell.empty"));
             else {
                 String label=(fluid.startsWith("ic2:")?"fluid.":"block.")+fluid.replace(':','.');
-                lines.add(Component.translatable("ic2.cell.contents",Component.translatable(label),amount));
+                lines.add(index,Component.translatable("ic2.cell.contents",Component.translatable(label),amount));
             }
         });
     }

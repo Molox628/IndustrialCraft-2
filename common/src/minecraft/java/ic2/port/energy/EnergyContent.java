@@ -1,5 +1,6 @@
 package ic2.port.energy;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.event.EventResult;
 import dev.architectury.event.events.common.BlockEvent;
 import dev.architectury.event.events.common.LifecycleEvent;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class EnergyContent {
@@ -57,15 +59,15 @@ public final class EnergyContent {
         var types = DeferredRegister.create("ic2", Registries.BLOCK_ENTITY_TYPE);
         var units = new ArrayList<RegistrySupplier<PowerBlock>>();
         Cable.TYPES.forEach((name, cable) -> {
-            var wire = blocks.register(name, () -> WireBlock.create(cable, block(name).noOcclusion().strength(.5f,5)));
+            var wire = blocks.register(name, () -> WireBlock.create(cable, block(name).mapColor(MapColor.WOOL).ignitedByLava().noOcclusion().strength(.5f,5)));
             WIRES.put(name, wire);
-            items.register(name, () -> new BlockItem(wire.get(), item(name).useBlockDescriptionPrefix()));
+            items.register(name, () -> new BlockItem(wire.get(), item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         });
         for (PowerUnit.Kind kind : PowerUnit.Kind.values()) {
             String name = kind.name().toLowerCase(Locale.ROOT);
-            var unit = blocks.register(name, () -> new PowerBlock(kind, block(name).strength(2,10)));
+            var unit = blocks.register(name, () -> new PowerBlock(kind, block(name).mapColor(MapColor.METAL).strength(2,10)));
             units.add(unit);
-            items.register(name, () -> new PowerItem(unit.get(), item(name).useBlockDescriptionPrefix(),
+            items.register(name, () -> new PowerItem(unit.get(), item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name)),
                     StorageLayout.valueOf(kind.name())));
         }
         painter = items.register("painter", () -> new Item(item("painter").stacksTo(1)));

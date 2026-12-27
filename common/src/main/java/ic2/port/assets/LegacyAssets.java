@@ -31,6 +31,11 @@ public final class LegacyAssets {
     public enum Result { READY, MISSING, WRONG_FILE, UNAVAILABLE, DISK_ERROR }
     @FunctionalInterface public interface Download { byte[] fetch() throws IOException; }
     private record Asset(String source, int size, String hash) {}
+    // The port shares these three registry entries with vanilla. Never alias arbitrary Minecraft paths.
+    private static final java.util.Set<String> COPPER = java.util.Set.of(
+            "assets/minecraft/textures/block/copper_block.png",
+            "assets/minecraft/textures/block/copper_ore.png",
+            "assets/minecraft/textures/item/copper_ingot.png");
     private static final java.util.regex.Pattern ALLOWED = java.util.regex.Pattern.compile(
             "assets/ic2/(textures/.+\\.png(\\.mcmeta)?|sounds/.+\\.ogg)");
     private final Map<String, Asset> entries = new java.util.LinkedHashMap<>();
@@ -74,13 +79,14 @@ public final class LegacyAssets {
     private LegacyTranslations addClientResources() throws IOException {
         for (String line : new String(resource("legacy-assets.tsv"), StandardCharsets.UTF_8).lines().toList()) {
             String[] fields = line.split("\t");
-            if (fields.length != 4 || !ALLOWED.matcher(fields[0]).matches()
+            if (fields.length != 4 || !(ALLOWED.matcher(fields[0]).matches() || COPPER.contains(fields[0]))
                     || fields[0].contains("..") || fields[0].contains("\\")) throw new IOException("Invalid IC2 index");
             Asset asset = new Asset(fields[1], Integer.parseInt(fields[2]), fields[3]);
             entries.put(fields[0], asset);
             sources.put(asset.source, asset.size);
         }
-        if (entries.size() != 1589) throw new IOException("Incomplete IC2 index");
+        if (entries.size() != 1592 || !entries.keySet().containsAll(COPPER))
+            throw new IOException("Incomplete IC2 index");
         addMetadata("pack.mcmeta", META);
         addMetadata("assets/ic2/sounds.json", resource("legacy-sounds.json"));
         var languages = new LegacyTranslations(resource("legacy-lang.tsv"));
@@ -114,7 +120,7 @@ public final class LegacyAssets {
     }
 
     public java.util.stream.Stream<String> spritePaths() {
-        return entries.keySet().stream().filter(name -> name.endsWith(".png"))
+        return entries.keySet().stream().filter(name -> name.startsWith("assets/ic2/") && name.endsWith(".png"))
                 .map(name -> name.substring("assets/ic2/".length()));
     }
 
@@ -136,8 +142,10 @@ public final class LegacyAssets {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > LENGTH) return false;
         var gameplay = new HashMap<String, byte[]>();
         try (var zip = new ZipFile(file.toFile())) {
-            if (zip.size() != entries.size()) return false;
+            boolean previous = !server && zip.size() == entries.size() - COPPER.size();
+            if (!previous && zip.size() != entries.size()) return false;
             for (var row : entries.entrySet()) {
+                if (previous && COPPER.contains(row.getKey())) continue;
                 var entry = zip.getEntry(row.getKey());
                 Asset spec = row.getValue();
                 if (entry == null || entry.getSize() != spec.size) return false;
@@ -154,8 +162,18 @@ public final class LegacyAssets {
     }
 
     public Result prepare(Download download) {
+        boolean offlineFallback = false;
         try {
-            if (validPack()) return Result.READY;
+            if (validPack()) {
+                if (server) return Result.READY;
+                // Earlier installations have every game table but no copper sprites. Upgrade
+                // from a verified local copy when available. Keep offline saves playable.
+                try (var zip = new ZipFile(pack.toFile())) {
+                    if (zip.size() == entries.size()) return Result.READY;
+                }
+                offlineFallback = true;
+                if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return Result.READY;
+            }
             createFolder();
             boolean invalid = false;
             try (var jars = Files.newDirectoryStream(folder, path ->
@@ -170,6 +188,7 @@ public final class LegacyAssets {
                     }
                 }
             }
+            if (offlineFallback) return Result.READY;
             if (download == null) return invalid ? Result.WRONG_FILE : Result.MISSING;
             byte[] bytes;
             try {
@@ -180,7 +199,7 @@ public final class LegacyAssets {
             if (!matches(bytes)) return Result.WRONG_FILE;
             return install(bytes);
         } catch (IOException | RuntimeException error) {
-            return Result.DISK_ERROR;
+            return offlineFallback && validPack() ? Result.READY : Result.DISK_ERROR;
         }
     }
 

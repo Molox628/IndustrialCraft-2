@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.MapColor;
 
 public final class FluidContent {
     private static final DeferredRegister<Fluid> FLUIDS = DeferredRegister.create("ic2", Registries.FLUID);
@@ -50,6 +51,10 @@ public final class FluidContent {
             FLUIDS.register(kind.path, this::fluid);
             block = BLOCKS.register(kind.path, () -> new IndustrialLiquid(fluid(),
                     BlockBehaviour.Properties.ofFullCopy(Blocks.WATER)
+                            .mapColor(switch (kind) {
+                                case SUPERHEATED_STEAM, STEAM, AIR, HYDROGEN, OXYGEN -> MapColor.COLOR_LIGHT_GRAY;
+                                default -> MapColor.WATER;
+                            })
                             .setId(ResourceKey.create(Registries.BLOCK, id(kind.path)))
                             .lightLevel(state -> kind.light).noLootTable()));
             blockItem(kind.path, block);
@@ -77,7 +82,7 @@ public final class FluidContent {
         UniversalCell.register(ITEMS, item("universal_cell"));
         for (var kind : FluidKind.values()) ENTRIES.put(kind, new Entry(kind));
         basalt = BLOCKS.register("basalt", () -> new Block(BlockBehaviour.Properties.of()
-                .setId(ResourceKey.create(Registries.BLOCK, id("basalt"))).strength(20, 45).requiresCorrectToolForDrops()));
+                .setId(ResourceKey.create(Registries.BLOCK, id("basalt"))).mapColor(MapColor.STONE).strength(20, 45).requiresCorrectToolForDrops()));
         blockItem("basalt", basalt);
         FLUIDS.register();
         BLOCKS.register();

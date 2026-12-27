@@ -53,7 +53,11 @@ class ElectricTool extends ChargedGear {
     }
 
     @Override public float getDestroySpeed(ItemStack stack, BlockState state) {
-        if (gear == Gear.NANO_SABER) return mode(stack) == 1 ? state.is(Blocks.COBWEB) ? 50 : gear.speed : 1;
+        if (gear == Gear.NANO_SABER) {
+            if (mode(stack) != 1) return 1;
+            ic2.port.audio.AudioContent.saberMining();
+            return state.is(Blocks.COBWEB) ? 50 : gear.speed;
+        }
         if (!ready(stack)) return 1;
         return effective(state) ? gear.speed : 1;
     }
@@ -82,11 +86,7 @@ class ElectricTool extends ChargedGear {
         if (gear.speed <= 0
                 || (state.getDestroySpeed(level, pos) == 0 && !ChainsawShearing.enabled(stack, state))) return false;
         if (level.isClientSide()) return true;
-        if (!useCharge(stack, gear.cost, miner)) return false;
-        if ((gear == Gear.DRILL || gear == Gear.DIAMOND_DRILL || gear == Gear.IRIDIUM_DRILL)
-                && miner instanceof Player player && !player.isCreative())
-            ic2.port.audio.AudioContent.drill(level, pos, state.getDestroySpeed(level, pos));
-        return true;
+        return useCharge(stack, gear.cost, miner);
     }
 
     private boolean drainSaber(ItemStack stack, int amount, LivingEntity owner) {
@@ -161,22 +161,29 @@ class ElectricTool extends ChargedGear {
                 || gear == Gear.CHAINSAW || gear == Gear.NANO_SABER))
             useCharge(stack, 0, context.getPlayer());
         if (!ready(stack)) return InteractionResult.PASS;
-        if (gear == Gear.ELECTRIC_TREETAP) return RubberContent.tap(context, () -> useCharge(stack, gear.cost, context.getPlayer()));
+        if (gear == Gear.ELECTRIC_TREETAP) return RubberContent.tapElectric(context, () -> ready(stack) && useCharge(stack, gear.cost, context.getPlayer()));
         if (gear != Gear.ELECTRIC_HOE || context.getClickedFace() == Direction.DOWN) return InteractionResult.PASS;
         Level level = context.getLevel();
-        BlockPos pos = context.getClickedPos();
+        BlockPos pos = context.getClickedPos().immutable();
+        if (!level.isLoaded(pos)) return InteractionResult.FAIL;
         var state = context.getClickedBlockState();
+        // Dirt, coarse dirt and podzol were all variants of Blocks.DIRT in 2.8.222.
+        boolean legacy = state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT) || state.is(Blocks.PODZOL)
+                || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.MYCELIUM);
         boolean rooted = state.is(Blocks.ROOTED_DIRT);
-        boolean coarse = state.is(Blocks.COARSE_DIRT);
-        if (!rooted && (!level.isEmptyBlock(pos.above()) || !(coarse || state.is(Blocks.DIRT)
-                || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.MYCELIUM) || state.is(Blocks.DIRT_PATH)))) return InteractionResult.PASS;
-        var tilled = rooted || coarse ? Blocks.DIRT : Blocks.FARMLAND;
-        if (!level.isClientSide() && level.setBlockAndUpdate(pos, tilled.defaultBlockState())) {
-            useCharge(stack, gear.cost, context.getPlayer());
+        if (!rooted && (!level.isEmptyBlock(pos.above()) || !legacy && !state.is(Blocks.DIRT_PATH))) return InteractionResult.PASS;
+        var player = context.getPlayer();
+        if (!player.mayUseItemAt(pos, context.getClickedFace(), stack)) return InteractionResult.PASS;
+        if (level.isClientSide()) return InteractionResult.SUCCESS;
+        var tilled = rooted ? Blocks.DIRT : Blocks.FARMLAND;
+        return RubberContent.changeOneBlock(context, state, tilled.defaultBlockState(), () -> {
+            if (!ready(stack) || !useCharge(stack, gear.cost, player)) return false;
             if (rooted) Block.popResource(level, pos.above(), new ItemStack(Items.HANGING_ROOTS));
-            level.playSound(null, pos, SoundEvents.HOE_TILL, SoundSource.BLOCKS, 1, 1);
-        }
-        return InteractionResult.SUCCESS;
+            if (legacy)
+                level.playSound(null, pos, SoundEvents.GRAVEL.stepSound().orElse(SoundEvents.HOE_TILL), SoundSource.BLOCKS, 1, .8f);
+            else level.playSound(null, pos, SoundEvents.HOE_TILL, SoundSource.BLOCKS, 1, 1);
+            return true;
+        });
     }
 
     @Override public InteractionResult use(Level level, Player player, InteractionHand hand) {

@@ -21,7 +21,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.*;
 
-final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer, TeleporterStorage, EnergyLoss.Owner {
+final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer, TeleporterStorage, EnergyLoss.Owner, FractionalStorage {
     private final EnergyLoss outputLoss = new EnergyLoss();
     @Override public EnergyLoss outputLoss() { return outputLoss; }
 
@@ -33,6 +33,10 @@ final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer
         super(EnergyContent.powerType.get(), pos, state);
         unit = new PowerUnit(((PowerBlock)state.getBlock()).kind, this::setChanged);
         setItems(net.minecraft.core.NonNullList.withSize(getContainerSize(), ItemStack.EMPTY));
+    }
+
+    @Override public double storedFraction() {
+        return disabled || getLootTable() != null ? 0 : unit.fraction();
     }
 
     @Override public int storedEu() {
@@ -50,6 +54,7 @@ final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer
         EnergyNetwork.saveLoss(out, outputLoss);
         out.putString("ic2Unit", unit.kind.name());
         out.putInt("ic2Energy", unit.energy());
+        StorageSlots.saveFraction(out, unit.fraction());
         out.putInt("ic2Mode", unit.mode());
         out.putInt("ic2Delay", delay);
         if (disabled) out.putBoolean("ic2Disabled", true);
@@ -63,7 +68,8 @@ final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer
             delay = in.getIntOr("ic2Delay", 2);
             if (!unit.kind.name().equals(in.getStringOr("ic2Unit", unit.kind.name())) || delay < 0 || delay > 2)
                 throw new IllegalArgumentException("Wrong power unit or network delay");
-            unit.restore(in.getIntOr("ic2Energy", 0), in.getIntOr("ic2Mode", 0));
+            int whole = in.getIntOr("ic2Energy", 0);
+            unit.restore(whole, in.getIntOr("ic2Mode", 0), StorageSlots.readFraction(in, whole, unit.kind.capacity));
         } catch (IllegalArgumentException invalid) {
             disabled = true;
             System.getLogger("ic2").log(System.Logger.Level.WARNING, "Disabled power unit at " + getBlockPos(), invalid);
@@ -75,11 +81,9 @@ final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer
         PowerUnit unit = entity.unit;
         unit.configure(Side.valueOf(state.getValue(FACING).name()), EnergyNetwork.signal(level, pos));
         if (!unit.kind.transformer) {
-            int tier = unit.kind.tier;
-            int used = EnergizedItem.transfer(entity.getItem(0), tier, unit.energy(), false);
-            unit.extractEu(used);
-            int received = StorageSlots.discharge(entity.getItem(1), tier, unit.demandedEu());
-            unit.insertEu(received);
+            double stored = StoredEnergy.total(unit.energy(), unit.fraction());
+            double next = StorageSlots.exchange(entity, unit.kind.tier, stored, unit.kind.capacity);
+            if (next != stored) unit.restore((int)next, unit.mode(), next - (int)next);
         }
         boolean lit = unit.stepUp() || unit.redstoneOutput();
         if (state.getValue(LIT) != lit) level.setBlock(pos, state.setValue(LIT, lit), Block.UPDATE_ALL);
@@ -111,7 +115,7 @@ final class PowerEntity extends DispenserBlockEntity implements WorldlyContainer
     }
 
     private void selectMode(int mode) {
-        unit.restore(unit.energy(), mode);
+        unit.restore(unit.energy(), mode, unit.fraction());
         unit.configure(Side.valueOf(getBlockState().getValue(FACING).name()), EnergyNetwork.signal(level, worldPosition));
         setChanged();
         boolean lit = unit.stepUp() || unit.redstoneOutput();

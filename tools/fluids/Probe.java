@@ -76,9 +76,33 @@ abstract class Probe {
                     context.getSource().sendSuccess(() -> Component.literal("IC2_BUILDING_PASS"),false);
                     return 1;
                 })));
+        CommandRegistrationEvent.EVENT.register((dispatcher,build,selection) ->
+                dispatcher.register(Commands.literal("ic2_check_rubber").executes(context -> {
+                    try {
+                        RubberProbe.verify(context.getSource().getLevel());
+                    } catch (RuntimeException | AssertionError e) {
+                        e.printStackTrace();
+                        context.getSource().sendFailure(Component.literal("IC2 rubber probe failed "+e));
+                        return 0;
+                    }
+                    context.getSource().sendSuccess(() -> Component.literal("IC2_RUBBER_PASS"),false);
+                    return 1;
+                })));
         HandheldProbe.register();
         CargoIntegrityProbe.register();
         CargoStorage.register();
+        CommandRegistrationEvent.EVENT.register((dispatcher, build, selection) ->
+                dispatcher.register(Commands.literal("ic2_check_storage_boxes").executes(context -> {
+                    try {
+                        AutomationProbe.storage(context.getSource().getLevel());
+                    } catch (RuntimeException | AssertionError failure) {
+                        failure.printStackTrace();
+                        context.getSource().sendFailure(Component.literal("IC2 storage probe failed: " + failure));
+                        return 0;
+                    }
+                    context.getSource().sendSuccess(() -> Component.literal("IC2_STORAGE_BOXES_PASS"), false);
+                    return 1;
+                })));
         CommandRegistrationEvent.EVENT.register((dispatcher, build, selection) ->
                 dispatcher.register(Commands.literal("ic2_probe_storage").executes(context -> {
                     var status = "IC2_STORAGE=" + storedMb() + " reduced=" + attempted;

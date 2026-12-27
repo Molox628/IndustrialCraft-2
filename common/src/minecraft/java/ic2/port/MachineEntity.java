@@ -1,5 +1,7 @@
 package ic2.port;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.energy.StorageSlots;
 import ic2.api.energy.EnergyLoss;
 import ic2.port.logic.Machine;
 import ic2.port.transport.TankItem;
@@ -53,6 +55,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
     private int connectionDelay = 2;
     private boolean disabled;
     private int storageMode;
+    double storageFraction;
     private boolean storagePowered;
     private int fuelDuration, heatDrawn, lastHeatDrawn;
 
@@ -68,7 +71,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
     }
 
     boolean storageOutput() {
-        return PowerUnit.outputEnabled(storageMode, storagePowered, machine.energy(), machine.capacity(), 32);
+        return PowerUnit.outputEnabled(storageMode, storagePowered, StoredEnergy.total(machine.energy(), storageFraction), machine.capacity(), 32);
     }
 
     protected MachineEntity(BlockPos pos, BlockState state) {
@@ -124,6 +127,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
         out.putInt("ic2Water", machine.water());
         out.putString("ic2Machine", machine.id());
         out.putInt("ic2Energy", machine.energy());
+        StorageSlots.saveFraction(out, storageFraction);
         out.putInt("ic2Fuel", machine.fuel());
         if (machine.fuel() > 0) out.putInt("ic2FuelDuration", fuelDuration);
         out.putInt("ic2Progress", machine.progress());
@@ -156,6 +160,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
                     in.getStringOr("ic2OutputFluid",""), in.getIntOr("ic2OutputAmount",0));
             machine.restore(in.getIntOr("ic2Energy", fallback), in.getIntOr("ic2Fuel", fallback),
                     in.getIntOr("ic2Progress", fallback));
+            storageFraction = machine.id().equals("batbox") ? StorageSlots.readFraction(in, machine.energy(), machine.capacity()) : 0;
             fuelDuration = Math.clamp(in.getIntOr("ic2FuelDuration", machine.fuel()), machine.fuel(), 16_000);
             connectionDelay = delay;
         } catch (IllegalArgumentException e) {
@@ -175,13 +180,13 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
         m.redstone((m.id().equals("centrifuge") || m.id().equals("blast_furnace"))
                 ? EnergyNetwork.signal(level, pos, entity, 7, MachineLayout.SIZE) : entity.storagePowered);
         int demand = m.requestedHeat(entity);
-        if (demand > 0) for (Direction side : Direction.values()) {
+        if (demand > 0) {
+            // The blast furnace has a single heat input, including vertical installations.
+            Direction side = state.getValue(((MachineBlock)state.getBlock()).facing());
             BlockPos other = pos.relative(side);
             if (level.isLoaded(other) && level.getBlockEntity(other) instanceof HeatSource source) {
                 int supplied = Math.clamp(source.drawHeat(Side.valueOf(side.getOpposite().name()),demand), 0, demand);
                 m.addHeat(supplied);
-                demand -= supplied;
-                if (demand == 0) break;
             }
         }
         m.tick(entity);
@@ -196,7 +201,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
             }
         boolean running = switch (m.id()) {
             case "generator", "iron_furnace" -> m.fuel() > 0;
-            case "batbox" -> PowerUnit.redstoneOutput(entity.storageMode, m.energy(), m.capacity(), 32);
+            case "batbox" -> PowerUnit.redstoneOutput(entity.storageMode, StoredEnergy.total(m.energy(), entity.storageFraction), m.capacity(), 32);
             case "blast_furnace", "centrifuge" -> m.operating();
             default -> m.energy() < energy;
         };
@@ -254,6 +259,8 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
             if (MachineCanner.PORTABLES.containsKey(id)) return id;
         }
         String id = key(stack);
+        if (slot == 0 && machine.isFurnace() && !id.isEmpty())
+            return ic2.port.materials.MaterialContent.furnaceKey(stack, id);
         // Recycling filters match the actual item id, even for third-party dusts with shared tags.
         if (slot == 0 && machine.id().equals("recycler")) return id;
         if (machine.canner() != null && slot == 0 && !id.isEmpty() &&
@@ -426,6 +433,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
         return true;
     }
 
+    double storedFraction() { return disabled ? 0 : storageFraction; }
     @Override public int storedEu() { return !disabled && machine.id().equals("batbox") ? machine.energy() : 0; }
     @Override public void useEu(int amount) {
         if (amount < 0 || amount > storedEu()) throw new IllegalArgumentException();
@@ -494,6 +502,8 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
     @Override protected AbstractContainerMenu createMenu(int id, Inventory player) {
         return new MachineMenu(id, player, layoutName(), this, new ContainerData() {
             @Override public int get(int index) {
+                if (index >= MachineMenu.FIELDS * 2)
+                    return StoredEnergy.word(storageFraction, index - MachineMenu.FIELDS * 2);
                 int value = switch (index / 2) {
                     case 0 -> machine.energy();
                     case 1 -> machine.capacity();
@@ -520,7 +530,7 @@ public class MachineEntity extends DispenserBlockEntity implements MachineContai
                 return (value >>> (16 * (index % 2))) & 65535;
             }
             @Override public void set(int index, int value) {}
-            @Override public int getCount() { return MachineMenu.FIELDS * 2; }
+            @Override public int getCount() { return MachineMenu.dataCount(machine.id()); }
         });
     }
 }

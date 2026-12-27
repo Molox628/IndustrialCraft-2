@@ -1,5 +1,6 @@
 package ic2.port.matter;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import java.util.HashSet;
@@ -15,6 +16,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -22,19 +24,22 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 public final class MatterContent {
+
     static RegistrySupplier<BlockEntityType<MatterEntity>> type;
     private static Identifier id(String name) { return Identifier.fromNamespaceAndPath("ic2", name); }
     private static Item.Properties item(String name) {
@@ -48,7 +53,7 @@ public final class MatterContent {
         var types = DeferredRegister.create("ic2", Registries.BLOCK_ENTITY_TYPE);
         for (String name : List.of("matter_generator", "scanner_machine", "pattern_storage", "replicator")) {
             var block = blocks.register(name, () -> new MatterBlock(name));
-            items.register(name, () -> new BlockItem(block.get(), item(name).useBlockDescriptionPrefix()));
+            items.register(name, () -> new BlockItem(block.get(), item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         }
         items.register("crystal_memory", () -> new Memory(item("crystal_memory").stacksTo(1)));
         type = types.register("matter", () -> {
@@ -97,10 +102,11 @@ public final class MatterContent {
         }
     }
 
-    static final class MatterBlock extends BaseEntityBlock {
+    static final class MatterBlock extends IndustrialMachineBlock {
         final String name;
         MatterBlock(String name) {
-            super(Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(name)))
+            super(Properties.of().mapColor(MapColor.METAL)
+                .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                     .strength(2,10).pushReaction(PushReaction.IMMOVEABLE));
             this.name = name;
             registerDefaultState(defaultBlockState().setValue(HORIZONTAL_FACING, Direction.NORTH).setValue(LIT, false));
@@ -113,6 +119,23 @@ public final class MatterContent {
         }
         @Override public MatterEntity newBlockEntity(BlockPos pos, BlockState state) {
             return type.get().create(pos, state);
+        }
+        @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
+            super.setPlacedBy(level,pos,state,placer,stack);
+            if (!level.isClientSide() && name.equals(MatterLayout.STORAGE) && stack.is(asItem())
+                    && level.getBlockEntity(pos) instanceof MatterEntity storage)
+                storage.restorePatterns(stack);
+        }
+        @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
+            var drops = super.getDrops(state,context);
+            var block = context.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
+            if (name.equals(MatterLayout.STORAGE) && block instanceof MatterEntity storage) {
+                for (var drop : drops) if (drop.is(asItem()) && drop.getCount() == 1) {
+                    storage.packPatterns(drop);
+                    break;
+                }
+            }
+            return drops;
         }
         @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> actual) {
             return level.isClientSide() ? null : createTickerHelper(actual, type.get(), MatterEntity::tick);

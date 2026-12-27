@@ -1,6 +1,6 @@
 package ic2.port.devices;
 
-/** TileEntityPersonalChest advances a ten-step hinge and sounds the latch at half closing. */
+/** TileEntityPersonalChest advances a ten-step hinge. The returned cue marks the legacy latch request. */
 public final class SafeDoor {
     public enum Sound { NONE, OPEN, CLOSE }
     private int previous, step;
@@ -14,6 +14,7 @@ public final class SafeDoor {
     }
     public float angle(float partial) {
         float t=(previous+(step-previous)*Math.clamp(partial,0,1))/10f;
-        return -90*t*t*t;
+        // Preserve the two rounding steps of the original hinge near the closed position.
+        return (1f-t*t*t)*90f-90f;
     }
 }

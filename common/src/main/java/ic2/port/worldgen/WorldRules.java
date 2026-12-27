@@ -9,6 +9,8 @@ import java.util.stream.Collectors;
 
 /** New chunks only. IC2 reads these settings at startup. No persistent world data is modified. */
 public final class WorldRules {
+    private static final int MAX_ATTEMPTS = 256;
+
     private WorldRules() {}
 
     // Forge 14.23.5.2859 GameRegistry.generateWorld, followed by Ic2WorldDecorator.generate's five seeds.
@@ -69,10 +71,10 @@ public final class WorldRules {
                 if (value.name().equalsIgnoreCase(ExperimentalConfig.text(path+"distribution",""))) profile=value;
             }
             return new Deposit(Stream.valueOf(name()), enabled,
-                    integer(path+"count",count,256), integer(path+"size",size,40),
+                    integer(path+"count",count,Integer.MAX_VALUE), integer(path+"size",size,40),
                     integer(path+"minHeight",0,4096), integer(path+"maxHeight",max,4096),
                     profile, ExperimentalConfig.flag("worldgen/normalizeHeight",true),
-                    factor("worldgen/oreDensityFactor"));
+                    factor("worldgen/oreDensityFactor",Integer.MAX_VALUE));
         }
     }
 
@@ -81,22 +83,42 @@ public final class WorldRules {
         public boolean active() { return enabled && count>0 && size>0 && density>0; }
 
         public Band band(int sea, int maxY) {
-            int base = normalize ? Math.max(0, sea+1) : 64;
-            int low = Math.clamp(min*base/64, 0, maxY-1);
-            int high = Math.clamp(max*base/64, low+1, maxY);
-            return new Band(low, high, Math.min(256, count*(density*base)/64f), distribution);
+            if (maxY < 0) return new Band(0, 0, 0, distribution);
+            long base = normalize ? Math.max(0L, (long) sea + 1) : 64;
+            // getMaxY() already denotes the last block, equivalent to legacy worldHeight - 1.
+            int low = Math.clamp(min * base / 64, 0, maxY);
+            long requested = max * base / 64;
+            // IC2 Util.limit tests the lower bound first. At the ceiling this allows
+            // [maxY, maxY+1) but a higher requested end leaves no possible anchor.
+            long high = requested <= low + 1L ? low + 1L : Math.min(requested, maxY);
+            long span = high - low;
+            // Ramp distributions square the span to obtain an int random bound.
+            if (span == 0 || high > Integer.MAX_VALUE || span * span > Integer.MAX_VALUE)
+                return new Band(low, low, 0, distribution);
+            // Scale the configured count before drawing. Only the resulting work is capped.
+            return new Band(low, (int) high, count*(density*base)/64f, distribution);
         }
     }
 
     /** Configured ranges apply to the sample position, not every voxel of the vein. */
     public record Band(int min, int max, float mean, Distribution distribution) {
         public int attempts(Random random) {
-            return Math.clamp(Math.round(random.nextGaussian()*Math.sqrt(mean)+mean),0,256);
+            if (max <= min) return 0;
+            return Math.clamp(Math.round(random.nextGaussian()*Math.sqrt(mean)+mean),0,MAX_ATTEMPTS);
         }
-        public int height(Random random) { return min+distribution.sample(random,max-min); }
+        public int height(Random random) {
+            if (max <= min) throw new IllegalStateException("Empty ore height interval");
+            return min+distribution.sample(random,max-min);
+        }
     }
 
     public record Grove(boolean enabled, float density, Set<String> blacklist) {
+        @FunctionalInterface
+        public interface Planting {
+            /** Coordinates are absolute. Growth must use the same stream as candidate selection. */
+            boolean plant(int x, int z, Random random);
+        }
+
         public static Grove settings() {
             var blacklist=Arrays.stream(ExperimentalConfig.text("worldgen/rubberTreeBlacklist","").split(","))
                     .map(String::strip).filter(s -> !s.isEmpty()).map(name -> switch (name) {
@@ -106,27 +128,48 @@ public final class WorldRules {
                         default -> name;
                     }).collect(Collectors.toUnmodifiableSet());
             return new Grove(ExperimentalConfig.flag("worldgen/rubberTree",true),
-                    factor("worldgen/treeDensityFactor"),blacklist);
+                    factor("worldgen/treeDensityFactor",8*MAX_ATTEMPTS),blacklist);
         }
 
         public boolean active(String dimension) { return enabled && density>0 && !blacklist.contains(dimension); }
 
         /** Four bit masks, one bit per corner. A swamp may also be a forest. */
         public int attempts(Random random, int swamps, int woods) {
+            return Math.min(MAX_ATTEMPTS,budget(random,swamps,woods));
+        }
+
+        // A failed planting spends four points (one try and a penalty of three).
+        // Even a single corner of weight one saturates this budget at density 8*MAX_ATTEMPTS.
+        private int budget(Random random, int swamps, int woods) {
             int weight=0;
             for (int bit=1; bit<=8; bit<<=1) {
                 if ((swamps & bit)!=0) weight+=random.nextInt(10)+5;
                 if ((woods & bit)!=0) weight+=random.nextInt(5)+1;
             }
-            int count=Math.min(256,Math.round(weight*density)/2);
+            int count=Math.min(4*MAX_ATTEMPTS,Math.round(weight*density)/2);
             return count>0 && random.nextInt(100)<count ? count : 0;
+        }
+
+        /** The original decorator owns a 16x16 square starting eight blocks inside the chunk. */
+        public boolean populate(long seed, int chunkX, int chunkZ, int swamps, int woods, Planting planting) {
+            if (!enabled || (swamps|woods)==0 || density<=0) return false;
+            var random=Stream.RUBBER.random(seed,chunkX,chunkZ);
+            int amount=budget(random,swamps,woods);
+            boolean grew=false;
+            for (int i=0; i<amount && i<MAX_ATTEMPTS; i++) {
+                int x=chunkX*16+8+random.nextInt(16);
+                int z=chunkZ*16+8+random.nextInt(16);
+                if (planting.plant(x,z,random)) grew=true;
+                else amount-=3;
+            }
+            return grew;
         }
     }
 
     private static int integer(String key, int fallback, int max) {
         return Math.clamp((int)ExperimentalConfig.number(key, fallback),0,max);
     }
-    private static float factor(String key) {
-        return (float)Math.clamp(ExperimentalConfig.number(key,1),0,256);
+    private static float factor(String key, int max) {
+        return (float)Math.clamp(ExperimentalConfig.number(key,1),0,max);
     }
 }

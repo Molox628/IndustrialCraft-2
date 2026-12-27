@@ -14,7 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / "common/src/main/resources"
 INDEX = RESOURCES / "ic2/legacy-assets.tsv"
 ORIGINAL_SHA256 = "f96b1886b6d060b308fb811029d5c5cc76deb17b835aa368dcb6071f2de290d4"
-EXPECTED = {".png": 1494, ".ogg": 66, ".mcmeta": 29}
+EXPECTED = {".png": 1497, ".ogg": 66, ".mcmeta": 29}
+COPPER = {
+    "assets/minecraft/textures/block/copper_block.png": "assets/ic2/textures/blocks/resource/copper_block.png",
+    "assets/minecraft/textures/block/copper_ore.png": "assets/ic2/textures/blocks/resource/copper_ore.png",
+    "assets/minecraft/textures/item/copper_ingot.png": "assets/ic2/textures/items/resource/ingot/copper.png",
+}
 FIXTURES = ROOT / "common/build/private-test-assets"
 
 
@@ -28,8 +33,8 @@ def archive(jar):
 def assets(index, original=None):
     mapped = {}
     for dst, src, length, digest in csv.reader(index.splitlines(), delimiter="\t"):
-        if (dst in mapped or ".." in dst or not re.fullmatch(
-                r"assets/ic2/(textures/[a-z0-9_./-]+\.png(?:\.mcmeta)?|sounds/[a-z0-9_./-]+\.ogg)", dst)
+        if (dst in mapped or ".." in dst or (COPPER.get(dst) != src and not re.fullmatch(
+                r"assets/ic2/(textures/[a-z0-9_./-]+\.png(?:\.mcmeta)?|sounds/[a-z0-9_./-]+\.ogg)", dst))
                 or not src.startswith(("assets/ic2/textures/", "ic2/sounds/")) or ".." in src
                 or not re.fullmatch(r"[0-9a-f]{64}", digest) or int(length) < 1):
             raise ValueError(f"Bad asset map for {dst}")
@@ -38,7 +43,7 @@ def assets(index, original=None):
         if data is not None and (len(data) != int(length) or sha256(data).hexdigest() != digest):
             raise ValueError(f"Invalid content for {dst}")
         mapped[dst] = data
-    if Counter(PurePosixPath(k).suffix for k in mapped) != EXPECTED:
+    if not COPPER.keys() <= mapped.keys() or Counter(PurePosixPath(k).suffix for k in mapped) != EXPECTED:
         raise ValueError("Incomplete asset map")
     return mapped
 

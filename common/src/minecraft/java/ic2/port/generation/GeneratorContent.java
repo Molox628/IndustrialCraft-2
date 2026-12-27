@@ -1,5 +1,7 @@
 package ic2.port.generation;
 
+import ic2.port.logic.MachineHarvest;
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import java.util.HashSet;
@@ -16,11 +18,11 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -51,10 +53,11 @@ public final class GeneratorContent {
         tiles.register();
     }
 
-    static final class GeneratorBlock extends BaseEntityBlock {
+    static final class GeneratorBlock extends IndustrialMachineBlock {
         final Generation kind;
         GeneratorBlock(Generation kind) {
-            super(Properties.of().setId(ResourceKey.create(Registries.BLOCK,id(kind.id())))
+            super(Properties.of().mapColor(MapColor.METAL)
+                .setId(ResourceKey.create(Registries.BLOCK,id(kind.id())))
                     .strength(kind==Generation.CREATIVE_GENERATOR ? -1 : kind==Generation.MANUAL_KINETIC_GENERATOR ? 5 : 2,
                             kind==Generation.CREATIVE_GENERATOR ? 3600000 : 10).pushReaction(PushReaction.IMMOVEABLE));
             this.kind = kind;
@@ -64,7 +67,9 @@ public final class GeneratorContent {
             builder.add(FACING,LIT);
         }
         @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
-            return defaultBlockState().setValue(FACING,context.getNearestLookingDirection().getOpposite());
+            var look = MachineHarvest.facing(kind.id()) == MachineHarvest.Facing.HORIZONTAL
+                    ? context.getHorizontalDirection() : context.getNearestLookingDirection();
+            return defaultBlockState().setValue(FACING,look.getOpposite());
         }
         @Override public GeneratorEntity newBlockEntity(BlockPos pos, BlockState state) {
             return type.get().create(pos,state);
@@ -73,9 +78,9 @@ public final class GeneratorContent {
             return level.isClientSide() ? null : createTickerHelper(actual,type.get(),GeneratorEntity::tick);
         }
         @Override protected InteractionResult useWithoutItem(BlockState state,Level level,BlockPos pos,Player player,BlockHitResult hit) {
+            if (player.isShiftKeyDown()) return InteractionResult.PASS;
             if (!level.isClientSide() && level.getBlockEntity(pos) instanceof GeneratorEntity unit) {
-                if (player.isShiftKeyDown()) level.setBlock(pos,state.cycle(FACING),UPDATE_ALL);
-                else if (kind == Generation.MANUAL_KINETIC_GENERATOR) unit.turn(player);
+                if (kind == Generation.MANUAL_KINETIC_GENERATOR) unit.turn(player);
                 else if (kind != Generation.CREATIVE_GENERATOR) GeneratorMenu.open(player,unit);
                 else player.sendOverlayMessage(unit.status());
             }

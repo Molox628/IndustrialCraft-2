@@ -20,7 +20,13 @@
           "cullface": "down"
         },
         "up": {
-          "texture": "#up"
+          "texture": "#up",
+          "uv": [
+            0.016,
+            0.016,
+            15.984,
+            15.984
+          ]
         },
         "north": {
           "texture": "#north",

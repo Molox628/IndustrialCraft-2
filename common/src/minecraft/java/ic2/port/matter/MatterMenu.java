@@ -131,7 +131,7 @@ public final class MatterMenu extends AbstractContainerMenu {
             if (!patch.forget(t -> t==DataComponents.CUSTOM_DATA || t==DataComponents.CUSTOM_MODEL_DATA).isEmpty())
                 return false;
             var tag = stack.getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY).copyTag();
-            return tag.keySet().stream().allMatch(k -> k.equals("ic2Charge") || k.equals("ic2StoredEu"));
+            return tag.keySet().stream().allMatch(k -> k.equals("ic2Charge") || k.equals("ic2ChargeFraction") || k.equals("ic2StoredEu") || k.equals("ic2StoredEuFraction"));
         }
         if (!stack.getComponentsPatch().isEmpty()) return false;
         return switch (name) {

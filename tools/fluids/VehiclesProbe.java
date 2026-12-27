@@ -291,8 +291,9 @@ final class VehiclesProbe extends Player {
             var shot = only(Projectile.class);
             shot.setOwner(owner);
             shot.setPos(Vec3.atCenterOf(P));
+            shot.setDeltaMovement(Vec3.ZERO);
             var data = save(shot);
-            data.putInt("ic2Fuse", 0);
+            data.putInt("ic2Fuse", 1);
             shot.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
             int[] count = {0, 0, 0};
             Consumer<ExplosionEvent> listener = event -> {
@@ -316,7 +317,7 @@ final class VehiclesProbe extends Player {
             ExplosionEvent.START.register(listener);
             dev.architectury.event.events.common.ExplosionEvent.PRE.register(before);
             dev.architectury.event.events.common.ExplosionEvent.DETONATE.register(filter);
-            try { shot.tick(); }
+            try { RowingProbe.pointEffects(world,P,shot::tick,phase); }
             finally {
                 dev.architectury.event.events.common.ExplosionEvent.DETONATE.unregister(filter);
                 dev.architectury.event.events.common.ExplosionEvent.PRE.unregister(before);
@@ -337,6 +338,7 @@ final class VehiclesProbe extends Player {
         for (var pos : blocks) check(level.isEmptyBlock(pos), "site occupied at " + pos);
         check(level.getEntities((Entity)null, ZONE).isEmpty(), "site entities");
         try {
+            RowingProbe.verify(level,P);
             probe.hulls();
             probe.remote();
             probe.throwAndReload();

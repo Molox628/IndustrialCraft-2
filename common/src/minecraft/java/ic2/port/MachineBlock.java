@@ -1,13 +1,13 @@
 package ic2.port;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.menu.MenuRegistry;
 import net.minecraft.server.level.ServerPlayer;
-import ic2.port.config.ExperimentalConfig;
+import ic2.port.energy.StorageSlots;
 import java.util.List;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
@@ -19,7 +19,6 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -35,12 +34,12 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
-class MachineBlock extends BaseEntityBlock {
+class MachineBlock extends IndustrialMachineBlock {
     final String name;
 
     // Block builds its state definition from its superclass constructor, before name is assigned.
     static MachineBlock create(String name, Properties properties) {
-        return name.equals("batbox") || name.equals("electric_heat_generator") ? new MachineBlock(name,properties) {
+        return name.equals("batbox") || name.equals("electric_heat_generator") || name.equals("blast_furnace") ? new MachineBlock(name,properties) {
             @Override protected EnumProperty<Direction> facing() { return FACING; }
         } : new MachineBlock(name,properties);
     }
@@ -86,21 +85,17 @@ class MachineBlock extends BaseEntityBlock {
     @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
         var drops = super.getDrops(state, context);
         if (name.equals("batbox") && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof MachineEntity entity) {
-            double fraction = Math.clamp(ExperimentalConfig.number("balance/energyRetainedInStorageBlockDrops", .8), 0, 1);
-            int eu = (int)(entity.storedEu() * fraction);
-            if (eu > 0) for (var stack : drops) if (stack.is(asItem()) && stack.getCount() == 1) {
-                CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putInt("ic2StoredEu", eu));
-                break;
-            }
+            StorageSlots.retain(drops, this, entity.storedEu(), entity.storedFraction());
         }
         return drops;
     }
     @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (name.equals("batbox") && !level.isClientSide() && level.getBlockEntity(pos) instanceof MachineEntity entity) {
-            int eu = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getIntOr("ic2StoredEu", 0);
-            if (eu > 0 && eu <= entity.machine.capacity() && entity.machine.energy() == 0) {
-                entity.machine.insertEu(eu);
+            double eu = StorageSlots.retainedExact(stack, entity.machine.capacity());
+            if (eu > 0 && entity.machine.energy() == 0 && entity.storageFraction == 0) {
+                entity.storageFraction = eu - (int)eu;
+                entity.machine.insertEu((int)eu);
                 entity.setChanged();
             }
         }
@@ -114,8 +109,10 @@ class MachineBlock extends BaseEntityBlock {
     }
 
     @Override protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction side) {
-        return hasAnalogOutputSignal(state) && level.getBlockEntity(pos) instanceof MachineEntity entity
-                ? entity.machine.comparatorLevel() : 0;
+        if (!hasAnalogOutputSignal(state) || !(level.getBlockEntity(pos) instanceof MachineEntity entity)) return 0;
+        return name.equals("batbox")
+                ? StoredEnergy.comparator(entity.storedEu(), entity.storedFraction(), entity.machine.capacity())
+                : entity.machine.comparatorLevel();
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,

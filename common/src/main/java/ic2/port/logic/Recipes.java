@@ -31,8 +31,15 @@ public final class Recipes {
     }
 
     /** Requirement is the minimum heat, minimum blade hardness or fluid consumption in mB. */
-    public record Recipe(String machine, int mode, Stack input, Stack secondary, List<Stack> outputs, int requirement) {
+    public record Recipe(String machine, int mode, Stack input, Stack secondary, List<Stack> outputs, int requirement,
+                         float smeltingXp) {
+        public Recipe(String machine, int mode, Stack input, Stack secondary, List<Stack> outputs, int requirement) {
+            this(machine, mode, input, secondary, outputs, requirement, -1);
+        }
+
         public Recipe {
+            if (smeltingXp != -1 && (!machine.equals("electric_furnace") || !Float.isFinite(smeltingXp) || smeltingXp < 0))
+                throw new IllegalArgumentException("Invalid smelting experience");
             Objects.requireNonNull(input);
             outputs = List.copyOf(outputs);
             if (!Machine.ids().contains(machine) || mode < 0 || mode > (machine.equals("metal_former") ? 2 : 0)
@@ -76,14 +83,7 @@ public final class Recipes {
         if (installed != null) return installed;
         if (!ic2.port.assets.GameData.ready() && Recipes.class.getResource("/ic2/machine-recipes.tsv") == null)
             return early;
-        var next = new Index();
-        var table = lines("machine-recipes.tsv");
-        for (String line : table.subList(1, table.size())) {
-            String[] columns = line.split("\t");
-            next.add(new Recipe(columns[1], Integer.parseInt(columns[2]), Stack.parse(columns[3]),
-                    columns[4].isEmpty() ? null : Stack.parse(columns[4]),
-                    Arrays.stream(columns[5].split("[+]")).map(Stack::parse).toList(), Integer.parseInt(columns[6])));
-        }
+        var next = parseTable(lines("machine-recipes.tsv"));
         // Enrichment uses its own fluid transfer rules. Only solid recipes enter this index.
         for (var group : early.byInput.values()) for (Recipe addition : group) {
             try {
@@ -94,6 +94,22 @@ public final class Recipes {
             }
         }
         installed = next;
+        return next;
+    }
+
+    public static void validateTable(List<String> rows) {
+        parseTable(rows);
+    }
+
+    private static Index parseTable(List<String> table) {
+        var next = new Index();
+        for (String line : table.subList(1, table.size())) {
+            String[] columns = line.split("\t");
+            next.add(new Recipe(columns[1], Integer.parseInt(columns[2]), Stack.parse(columns[3]),
+                    columns[4].isEmpty() ? null : Stack.parse(columns[4]),
+                    Arrays.stream(columns[5].split("[+]")).map(Stack::parse).toList(), Integer.parseInt(columns[6]),
+                    columns.length == 8 ? Float.parseFloat(columns[7]) : -1));
+        }
         return next;
     }
 
@@ -110,17 +126,64 @@ public final class Recipes {
         index().add(recipe);
     }
 
+    // Keep the original table for reload and disable checks. All three IC2
+    // furnace variants look up electric_furnace; publish the new view in one operation.
+    private record Smelting(Map<Recipe,Recipe> replacements, Map<Key,List<Recipe>> additions) {}
+    private static volatile Smelting smelting = new Smelting(Map.of(),Map.of());
+
+    public static void bindSmelting(Map<String,String> equivalents) {
+        bindSmelting(equivalents, List.of());
+    }
+
+    public static void bindSmelting(Map<String,String> equivalents, Iterable<Recipe> external) {
+        var additions = new java.util.HashMap<Key,List<Recipe>>();
+        var ambiguous = new java.util.HashSet<Key>();
+        for (var recipe : external) {
+            if (!recipe.machine.equals("electric_furnace") || recipe.input.count != 1
+                    || recipe.secondary != null || recipe.outputs.size() != 1 || recipe.requirement != 0)
+                throw new IllegalArgumentException("Invalid smelting recipe " + recipe);
+            var key = new Key(recipe.machine,0,recipe.input.id);
+            var candidate = List.of(recipe);
+            var previous = additions.putIfAbsent(key,candidate);
+            if (previous != null && !previous.equals(candidate)) ambiguous.add(key);
+        }
+        ambiguous.forEach(additions::remove);
+        var replacements = new java.util.HashMap<Recipe,Recipe>();
+        if (!equivalents.isEmpty()) for (var group : index().byInput.values()) for (var recipe : group) {
+            if (!recipe.machine.equals("electric_furnace") || recipe.outputs.size()!=1) continue;
+            var old = recipe.outputs.getFirst();
+            var target = equivalents.get(old.id);
+            if (target != null) {
+                var revised = new Recipe(recipe.machine,recipe.mode,recipe.input,recipe.secondary,
+                        List.of(new Stack(target,old.count)),recipe.requirement,recipe.smeltingXp());
+                replacements.put(recipe,revised);
+            }
+        }
+        smelting = new Smelting(Map.copyOf(replacements), Map.copyOf(additions));
+    }
+
+    private static Recipe effective(Recipe source, Smelting view) {
+        if (!source.machine.equals("electric_furnace")) return source;
+        return view.replacements.getOrDefault(source, source);
+    }
+
     public static List<Recipe> all() {
-        return index().byInput.values().stream().flatMap(List::stream).filter(RecipePolicy.current()::machine)
+        var view = smelting;
+        var base = index().byInput;
+        var extra = view.additions.entrySet().stream().filter(e -> !base.containsKey(e.getKey())).map(Map.Entry::getValue);
+        return java.util.stream.Stream.concat(base.values().stream(),extra).flatMap(List::stream)
+                .filter(RecipePolicy.current()::machine).map(recipe -> effective(recipe,view))
                 .sorted(java.util.Comparator.comparing(Recipe::machine)
                 .thenComparingInt(Recipe::mode).thenComparing(recipe -> recipe.input.id)).toList();
     }
 
     public static Recipe find(String machine, int mode, String input) {
         if (machine.equals("iron_furnace")) machine = "electric_furnace";
-        var recipes = index().byInput.get(new Key(machine, mode, input));
+        var view = smelting;
+        var key = new Key(machine,mode,input);
+        var recipes = index().byInput.getOrDefault(key,view.additions.get(key));
         if (recipes == null) return null;
-        for (Recipe recipe : recipes) if (RecipePolicy.current().machine(recipe)) return recipe;
+        for (Recipe recipe : recipes) if (RecipePolicy.current().machine(recipe)) return effective(recipe,view);
         return null;
     }
 
@@ -128,10 +191,12 @@ public final class Recipes {
 
     public static Recipe find(String machine, int mode, String input, String secondary) {
         if (machine.equals("iron_furnace")) machine = "electric_furnace";
-        var recipes = index().byInput.get(new Key(machine, mode, input));
+        var view = smelting;
+        var key = new Key(machine,mode,input);
+        var recipes = index().byInput.getOrDefault(key,view.additions.get(key));
         if (recipes != null) for (Recipe recipe : recipes) {
             if ((recipe.secondary == null || recipe.secondary.id.equals(secondary))
-                    && RecipePolicy.current().machine(recipe)) return recipe;
+                    && RecipePolicy.current().machine(recipe)) return effective(recipe,view);
         }
         return null;
     }

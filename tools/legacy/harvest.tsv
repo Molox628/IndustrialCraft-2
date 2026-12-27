@@ -1,0 +1,115 @@
+block	drop	harvest	rotate	facings	rarity
+invalid	None	None	false		COMMON
+barrel	None	Axe	false	EAST,NORTH,SOUTH,WEST	COMMON
+wall	Self	Pickaxe	false		COMMON
+itnt	Self	None	false	EAST,NORTH,SOUTH,WEST	COMMON
+nuke	Self	None	false	EAST,NORTH,SOUTH,WEST	UNCOMMON
+generator	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+geo_generator	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+kinetic_generator	Generator	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+rt_generator	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+semifluid_generator	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+solar_generator	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+stirling_generator	Generator	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+water_generator	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+wind_generator	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+electric_heat_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+fluid_heat_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+rt_heat_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+solid_heat_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+electric_kinetic_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+manual_kinetic_generator	Self	Pickaxe	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+steam_kinetic_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+stirling_kinetic_generator	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+water_kinetic_generator	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+wind_kinetic_generator	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+nuclear_reactor	Generator	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+reactor_access_hatch	Self	Pickaxe	false	NORTH	UNCOMMON
+reactor_chamber	Machine	Wrench	true	NORTH	UNCOMMON
+reactor_fluid_port	Self	Pickaxe	false	NORTH	UNCOMMON
+reactor_redstone_port	Self	Pickaxe	false	NORTH	UNCOMMON
+condenser	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+fluid_bottler	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+fluid_distributor	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+fluid_regulator	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+liquid_heat_exchanger	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+pump	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+solar_distiller	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+steam_generator	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+item_buffer	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+luminator_flat	Self	Pickaxe	false	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+magnetizer	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+sorting_machine	Machine	Wrench	true	NORTH	COMMON
+teleporter	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	RARE
+terraformer	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+tesla_coil	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+canner	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+compressor	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+electric_furnace	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+extractor	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+iron_furnace	Self	Pickaxe	false	EAST,NORTH,SOUTH,WEST	COMMON
+macerator	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+recycler	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+solid_canner	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+blast_furnace	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+block_cutter	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+centrifuge	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+fermenter	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+induction_furnace	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+metal_former	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+ore_washing_plant	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+advanced_miner	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+crop_harvester	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+cropmatron	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+miner	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+mass_fabricator	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	RARE
+uu_assembly_bench	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+matter_generator	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	RARE
+pattern_storage	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+replicator	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+scanner	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+energy_o_mat	Self	Pickaxe	false	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+personal_chest	Self	Pickaxe	false	EAST,NORTH,SOUTH,WEST	UNCOMMON
+trade_o_mat	Self	Pickaxe	false	EAST,NORTH,SOUTH,WEST	COMMON
+trading_terminal	Machine	Wrench	false	EAST,NORTH,SOUTH,WEST	UNCOMMON
+cable	Self	Pickaxe	false		COMMON
+detector_cable	Self	Pickaxe	false		COMMON
+splitter_cable	Self	Pickaxe	false		COMMON
+chargepad_batbox	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,WEST	COMMON
+chargepad_cesu	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,WEST	COMMON
+chargepad_mfe	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,WEST	COMMON
+chargepad_mfsu	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,WEST	UNCOMMON
+batbox	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+cesu	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+mfe	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+mfsu	AdvMachine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	UNCOMMON
+electrolyzer	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+lv_transformer	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+mv_transformer	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+hv_transformer	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	UNCOMMON
+ev_transformer	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	UNCOMMON
+tank	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+chunk_loader	Self	Wrench	true	DOWN,EAST,NORTH,SOUTH,WEST	UNCOMMON
+item_buffer_2	Self	Wrench	true		COMMON
+creative_generator	None	None	false		COMMON
+steam_repressurizer	Machine	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+weighted_fluid_distributor	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+weighted_item_distributor	Machine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+rci_rsh	AdvMachine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+rci_lzh	AdvMachine	Wrench	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+crop	Self	Axe	false		COMMON
+industrial_workbench	Self	Wrench	true	EAST,NORTH,SOUTH,WEST	COMMON
+batch_crafter	AdvMachine	Wrench	true	EAST,NORTH,SOUTH,WEST	UNCOMMON
+fluid_pipe	Self	Wrench	false	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+coke_kiln	Self	Pickaxe	true	EAST,NORTH,SOUTH,WEST	COMMON
+coke_kiln_hatch	Self	Pickaxe	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+coke_kiln_grate	Self	Pickaxe	true	DOWN,EAST,NORTH,SOUTH,UP,WEST	COMMON
+wooden_storage_box	Self	Axe	false		COMMON
+iron_storage_box	Self	Wrench	false		COMMON
+bronze_storage_box	Self	Wrench	false		COMMON
+steel_storage_box	Self	Wrench	false		UNCOMMON
+iridium_storage_box	Self	Wrench	false		EPIC
+bronze_tank	Self	Wrench	false	EAST,NORTH,SOUTH,WEST	COMMON
+iron_tank	Self	Wrench	false	EAST,NORTH,SOUTH,WEST	COMMON
+steel_tank	Self	Wrench	false	EAST,NORTH,SOUTH,WEST	COMMON
+iridium_tank	Self	Wrench	false	EAST,NORTH,SOUTH,WEST	COMMON

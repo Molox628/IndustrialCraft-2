@@ -24,9 +24,31 @@ import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.Vec3;
 
-/** Keep vanilla rowing, interpolation, passenger handling and movement packets. */
+/** Retain vanilla steering, passenger handling and movement packets. */
 public final class IndustrialBoat extends Boat {
-    public static final float STROKE = .04F;
+    public static final float STROKE = (float)PaddleCycle.STEP;
+    private final float[] strokes = new float[2];
+
+    /** Called at the normal paddle step, after movement and before nearby entities are pushed. */
+    public void row(int side, boolean moving) {
+        float phase = strokes[side];
+        if (moving && !isSilent() && PaddleCycle.splash(phase)) splash(side);
+        strokes[side] = moving ? PaddleCycle.advance(phase) : 0;
+    }
+
+    private void splash(int side) {
+        var sound = getPaddleSound();
+        if (sound == null) return;
+        var look = getViewVector(1);
+        double sign = side == 0 ? 1 : -1;
+        level().playSound(null, getX() + sign * look.z, getY(), getZ() - sign * look.x,
+                sound, getSoundSource(), 1, .8f + .4f * random.nextFloat());
+    }
+
+    @Override public float getRowingTime(int side, float partial) {
+        return getPaddleState(side) ? PaddleCycle.time(strokes[side], partial) : 0;
+    }
+
     private static final EquipmentSlot[] ARMOR = {
             EquipmentSlot.FEET, EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD};
     private final Hull hull;

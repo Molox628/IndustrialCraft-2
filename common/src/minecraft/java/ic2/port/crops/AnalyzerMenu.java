@@ -56,7 +56,7 @@ final class AnalyzerMenu extends HeldMenu {
     /** The original charges first, then discharges up to the scan cost even if this attempt falls short. */
     private void process() {
         var battery = cargo.getItem(2);
-        int room = ((Cropnalyzer)tool.getItem()).capacity() - EnergizedItem.charge(tool);
+        int room = EnergizedItem.room(tool);
         if (room > 0 && !battery.isEmpty() && getSlot(2).mayPlace(battery)) {
             int supplied = StorageSlots.discharge(battery, Integer.MAX_VALUE, room);
             if (EnergizedItem.addCraftingCharge(tool, supplied) > 0) cargo.setChanged();

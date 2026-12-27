@@ -131,11 +131,11 @@ public final class Wearables extends ChargedGear {
             if (Controls.mode(player)) {
                 boolean enabled = mode(stack) != 1;
                 mode(stack, enabled ? 1 : 0);
-                player.sendOverlayMessage(Component.translatable(enabled ? "ic2.hud.vision.on" : "ic2.hud.vision.off"));
+                player.sendSystemMessage(Component.translatable(enabled ? "ic2.hud.vision.on" : "ic2.hud.vision.off"));
             } else {
                 var next = display(stack).next();
                 CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putShort("HudMode", (short)next.ordinal()));
-                player.sendOverlayMessage(Component.translatable("ic2.hud." + next.name().toLowerCase(java.util.Locale.ROOT)));
+                player.sendSystemMessage(Component.translatable("ic2.hud." + next.name().toLowerCase(java.util.Locale.ROOT)));
             }
         }
         if (mode(stack) != 1 || !useCharge(stack, 1, player)) return;

@@ -39,7 +39,13 @@
         },
         "up": {
           "texture": "#wall",
-          "tintindex": 0
+          "tintindex": 0,
+          "uv": [
+            0.016,
+            4.008,
+            15.984,
+            11.992
+          ]
         },
         "down": {
           "texture": "#wall",

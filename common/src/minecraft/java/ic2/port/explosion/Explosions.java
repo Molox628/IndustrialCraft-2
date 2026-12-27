@@ -10,7 +10,9 @@ import java.util.Objects;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -116,13 +118,21 @@ public final class Explosions {
 
     private static void effects(ServerLevel level,Vec3 center,Type type) {
         BlockPos pos=BlockPos.containing(center);
-        switch(type) {
-            case ELECTRICAL -> AudioContent.play(level,pos,"Machines/MachineOverload.ogg");
-            case NUCLEAR -> AudioContent.play(level,pos,"Tools/NukeExplosion.ogg");
-            default -> level.playSound(null,pos,type==Type.HEAT ? SoundEvents.FIRE_EXTINGUISH : SoundEvents.GENERIC_EXPLODE.value(),
-                    SoundSource.BLOCKS,4f,(1+(level.getRandom().nextFloat()-level.getRandom().nextFloat())*.2f)*.7f);
+        // 2.8.222 sends one effect packet containing both cues to each player inside this sphere.
+        var sound = switch(type) {
+            case ELECTRICAL -> AudioContent.clip(center, SoundSource.BLOCKS, "Machines/MachineOverload.ogg");
+            case NUCLEAR -> AudioContent.clip(center, SoundSource.BLOCKS, "Tools/NukeExplosion.ogg");
+            default -> new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(
+                    type==Type.HEAT ? SoundEvents.FIRE_EXTINGUISH : SoundEvents.GENERIC_EXPLODE.value()),
+                    SoundSource.BLOCKS, pos.getX()+.5, pos.getY()+.5, pos.getZ()+.5, 4f,
+                    (1+(level.getRandom().nextFloat()-level.getRandom().nextFloat())*.2f)*.7f, level.getRandom().nextLong());
+        };
+        for (var player : level.players()) {
+            if (player.distanceToSqr(center) < 128 && player.connection != null) {
+                player.connection.send(sound);
+                level.sendParticles(player,ParticleTypes.EXPLOSION_EMITTER,false,false,center.x,center.y,center.z,1,0,0,0,0);
+            }
         }
-        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,center.x,center.y,center.z,1,0,0,0,0);
     }
 
     private Explosions() {}

@@ -88,8 +88,8 @@ class LegacyAssetsTest {
         }
         var stamp = Files.getLastModifiedTime(assets.pack);
         try (var zip = new ZipFile(assets.pack.toFile())) {
-            assertEquals(2050, zip.size());
-            assertEquals(1494, zip.stream().filter(e -> e.getName().endsWith(".png")).count());
+            assertEquals(2053, zip.size());
+            assertEquals(1497, zip.stream().filter(e -> e.getName().endsWith(".png")).count());
             assertEquals(29, zip.stream().filter(e -> e.getName().endsWith(".png.mcmeta")).count());
             assertEquals(66, zip.stream().filter(e -> e.getName().endsWith(".ogg")).count());
             assertNotNull(zip.getEntry("pack.mcmeta"));
@@ -115,6 +115,30 @@ class LegacyAssetsTest {
         }
         assertEquals(READY, new LegacyAssets(game).prepare(() -> fail("Cache must work offline")));
         assertEquals(stamp, Files.getLastModifiedTime(assets.pack));
+        // A 26.4.18 cache has all recipes, translations and assets except the three shared copper sprites.
+        Path legacy = game.resolve("without-copper.zip");
+        try (var zip = new ZipFile(assets.pack.toFile());
+             var out = new ZipOutputStream(Files.newOutputStream(legacy))) {
+            for (var entry : zip.stream().filter(e -> !e.getName().startsWith("assets/minecraft/")).toList()) {
+                out.putNextEntry(new ZipEntry(entry.getName()));
+                try (var stream = zip.getInputStream(entry)) { stream.transferTo(out); }
+                out.closeEntry();
+            }
+        }
+        Files.move(legacy, assets.pack, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var oldCopper = Files.readAllBytes(assets.pack);
+        var offline = new LegacyAssets(game);
+        assertEquals(READY, offline.prepare(() -> fail("Must not require an online update")));
+        assertNotNull(offline.snapshot());
+        assertArrayEquals(oldCopper, Files.readAllBytes(assets.pack));
+        Path source = assets.folder.resolve(LegacyAssets.FILENAME);
+        Files.write(source, jar);
+        assertEquals(READY, offline.prepare(null));
+        try (var zip = new ZipFile(assets.pack.toFile())) {
+            assertEquals(2053, zip.size());
+            assertNotNull(zip.getEntry("assets/minecraft/textures/block/copper_ore.png"));
+        }
+        Files.delete(source);
         // 26.4.16 cached media and language overlays. Preserve it until the verified input becomes available again.
         Path previous = game.resolve("old-pack.zip");
         try (var zip = new ZipFile(assets.pack.toFile());

@@ -1,5 +1,6 @@
 package ic2.port.mining;
 
+import ic2.port.energy.StoredEnergy;
 import dev.architectury.registry.menu.MenuRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
@@ -23,7 +24,7 @@ final class MiningMenu extends AbstractContainerMenu {
     static RegistrySupplier<MenuType<MiningMenu>> type;
     final MiningLayout layout;
     private final Container inventory;
-    private final int[] data = new int[16];
+    private final int[] data = new int[20];
     private final int playerStart, machineStart;
 
     static void register() {
@@ -59,6 +60,7 @@ final class MiningMenu extends AbstractContainerMenu {
     }
 
     int energy() { return data[0] & 0xffff | data[1] << 16; }
+    double exactEnergy() { return StoredEnergy.fromMenu(energy(), capacity(), i -> data[16 + i]); }
     int capacity() { return data[2] & 0xffff | data[3] << 16; }
     int progress() { return data[4]; }
     int ticks() { return data[5]; }

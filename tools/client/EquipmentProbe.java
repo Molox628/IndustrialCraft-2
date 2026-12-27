@@ -16,6 +16,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -26,6 +39,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -53,6 +67,51 @@ final class EquipmentProbe {
     private InputConstants.Key originalHud;
     private static final InputConstants.Key REBOUND = InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_F15);
     private int baseline;
+    private int groundedFrame, hoverCharge;
+    private long jetVoices;
+
+    private long packLoops() {
+        return sounds.stream().filter(s->s.getIdentifier().getPath().equals("tools/jetpack/jetpack_loop"))
+                .distinct().count();
+    }
+
+    private void packStopped(boolean expected) {
+        var voice=sounds.stream().filter(s->s.getIdentifier().getPath().equals("tools/jetpack/jetpack_loop"))
+                .toList().getLast();
+        check(voice instanceof TickableSoundInstance loop && loop.isStopped()==expected,"jetpack stopped="+expected);
+    }
+
+    // Replay the client observation between touching ground and receiving the server's hover reset.
+    // No keys or inventory commands are sent. The disposable fixture already wears the attachment.
+    private boolean landed(Minecraft mc,ItemStack chest) {
+        var player=mc.player;
+        check(player.onGround() && !Controls.jump(player) && !player.getAbilities().flying,"grounded hover fixture");
+        if (groundedFrame==0) {
+            stopped(mc,"jetpack/");
+            hoverCharge=EnergizedItem.charge(chest);
+            jetVoices=packLoops();
+            check(hoverCharge>0 && jetVoices>0 && JetpackAttachment.cell(chest)!=null,"silent landing setup");
+            packStopped(true);
+            CustomData.update(DataComponents.CUSTOM_DATA,chest,nbt->nbt.putBoolean("hoverMode",true));
+        } else {
+            check(EnergizedItem.charge(chest)==hoverCharge,"landing voice changed EU");
+            if (groundedFrame<=3) {
+                check(tag(chest).getBooleanOr("hoverMode",false),"unexpected server correction");
+                if (groundedFrame==3) {
+                    CustomData.update(DataComponents.CUSTOM_DATA,chest,nbt->nbt.remove("hoverMode"));
+                    check(packLoops()==jetVoices+1,"missing or duplicate grounded hover");
+                    packStopped(false);
+                }
+            } else if (groundedFrame>=6) {
+                check(!tag(chest).getBooleanOr("hoverMode",false) && packLoops()==jetVoices+1,"hover restart");
+                packStopped(true);
+                System.out.println("IC2_GROUND_HOVER_PASS starts=1 stopped=1 jump=0 euChange=0");
+                return true;
+            }
+        }
+        groundedFrame++;
+        return false;
+    }
     private float healthAfterSeal;
 
     private static void check(boolean ok,String name) {
@@ -61,6 +120,104 @@ final class EquipmentProbe {
 
     private long heard(String path) {
         return sounds.stream().filter(s->s.getIdentifier().getPath().startsWith("tools/"+path)).count();
+    }
+
+    private CompletableFuture<Vec3> guestClick, guestTablet, guestFood, guestHelmet, hostHelmet;
+
+    // Server-only guest. Never joins the world, connects to a socket or owns a live charge.
+    private CompletableFuture<Vec3> useAsGuest(Minecraft mc,String item) {
+        var server=mc.getSingleplayerServer();
+        var hostId=mc.player.getUUID();
+        return CompletableFuture.supplyAsync(()->{
+            var host=server.getPlayerList().getPlayer(hostId);
+            var profile=new GameProfile(UUID.randomUUID(),"RemoteGuest");
+            var guest=new ServerPlayer(server,host.level(),profile,ClientInformation.createDefault());
+            guest.setPos(host.getX()+3,host.getY(),host.getZ());
+            var packets=new ArrayList<ClientboundSoundPacket>();
+            guest.connection=new ServerGamePacketListenerImpl(server,new Connection(PacketFlow.SERVERBOUND),
+                    guest,CommonListenerCookie.createInitial(profile,false)) {
+                @Override public void send(Packet<?> packet) {
+                    if (packet instanceof ClientboundSoundPacket sound) packets.add(sound);
+                }
+            };
+            if (item.equals("guestHelmet") || item.equals("hostHelmet")) {
+                var wearer=item.equals("hostHelmet")?host:guest;
+                helmetMeal(wearer);
+                var eats=packets.stream().filter(p->p.getSound().value().location().equals(Identifier.parse("ic2:tools/eat"))).toList();
+                check(eats.size()==(wearer==guest?1:0),"wrong helmet recipient count");
+                if (wearer==guest) {
+                    var sound=eats.getFirst();
+                    check(guest.position().distanceToSqr(sound.getX(),sound.getY(),sound.getZ())<.05,"helmet location");
+                }
+                return host.position();
+            }
+            var tool=BuiltInRegistries.ITEM.getOptional(Identifier.parse("ic2:"+item)).orElseThrow();
+            var stack=new ItemStack(tool);
+            guest.setItemInHand(InteractionHand.MAIN_HAND,stack);
+            if (!item.equals("remote")) {
+                guest.getAbilities().instabuild=false;
+                guest.getFoodData().setFoodLevel(20);
+                check(!stack.use(host.level(),guest,InteractionHand.MAIN_HAND).consumesAction(),"guest rejected "+item);
+                if (item.equals("iodine_tablet"))
+                    guest.addEffect(new net.minecraft.world.effect.MobEffectInstance(ic2.port.materials.Radiation.effect(),20,0));
+                else guest.getFoodData().setFoodLevel(19);
+            }
+            var action=stack.use(host.level(),guest,InteractionHand.MAIN_HAND);
+            check(item.equals("remote") ? action.consumesAction() : noSwing(action),"guest "+item);
+            if (item.equals("remote")) {
+                check(packets.isEmpty(),"guest received remote sound");
+                return guest.position();
+            }
+            check(packets.stream().noneMatch(p->p.getSound().value().location().equals(Identifier.parse("ic2:tools/eat"))),
+                    "guest heard "+item);
+            return host.position();
+        },server);
+    }
+
+    private static void helmetMeal(ServerPlayer wearer) {
+        var inv=wearer.getInventory().getNonEquipmentItems();
+        var saved=java.util.List.copyOf(inv);
+        var head=wearer.getItemBySlot(EquipmentSlot.HEAD);
+        var food=wearer.getFoodData();
+        int hunger=food.getFoodLevel();
+        float saturation=food.getSaturationLevel();
+        var full=BuiltInRegistries.ITEM.getOptional(Identifier.parse("ic2:filled_tin_can")).orElseThrow();
+        var tin=BuiltInRegistries.ITEM.getOptional(Identifier.parse("ic2:tin_can")).orElseThrow();
+        var cap=new ItemStack(BuiltInRegistries.ITEM.getOptional(Identifier.parse("ic2:quantum_helmet")).orElseThrow());
+        CustomData.update(DataComponents.CUSTOM_DATA,cap,tag->tag.putInt("ic2Charge",2000));
+        try {
+            wearer.setItemSlot(EquipmentSlot.HEAD,cap);
+            for (int i=0;i<inv.size();i++) inv.set(i,ItemStack.EMPTY);
+            inv.set(0,new ItemStack(full));
+            food.setFoodLevel(20);
+            cap.inventoryTick(wearer.level(),wearer,EquipmentSlot.HEAD);
+            check(inv.getFirst().is(full) && EnergizedItem.charge(cap)==2000,"helmet ate at full hunger");
+            food.setFoodLevel(19);
+            cap.inventoryTick(wearer.level(),wearer,EquipmentSlot.HEAD);
+            check(food.getFoodLevel()==20 && wearer.getInventory().countItem(tin)==1
+                    && wearer.getInventory().countItem(full)==0 && EnergizedItem.charge(cap)==1000,"helmet meal");
+        } finally {
+            java.util.Collections.copy(inv,saved);
+            wearer.setItemSlot(EquipmentSlot.HEAD,head);
+            food.setFoodLevel(hunger);
+            food.setSaturation(saturation);
+        }
+    }
+
+    private static boolean noSwing(InteractionResult result) {
+        return result instanceof InteractionResult.Success success
+                && success.swingSource()==InteractionResult.SwingSource.NONE;
+    }
+
+    private boolean hostEating(CompletableFuture<Vec3> request,int count) {
+        if (!request.isDone()) return false;
+        var origin=request.join();
+        var eats=sounds.stream().filter(s->s.getIdentifier().getPath().equals("tools/eat")).toList();
+        if (eats.size()<count) return false;
+        var voice=eats.getLast();
+        check(eats.size()==count && origin.distanceToSqr(voice.getX(),voice.getY(),voice.getZ())<.05,
+                "guest eating sound did not play once at host");
+        return true;
     }
 
     private void stopped(Minecraft mc,String path) {
@@ -274,8 +431,9 @@ final class EquipmentProbe {
                 pause=14;
             }
             case 16 -> {
-                if (tag(chest).getBooleanOr("hoverMode",false) || !player.onGround() || heard("chainsaw/chainsaw_idle")==0) return false;
-                stopped(mc,"jetpack/");
+                if (groundedFrame==0 && (tag(chest).getBooleanOr("hoverMode",false)
+                        || !player.onGround() || heard("chainsaw/chainsaw_idle")==0)) return false;
+                if (!landed(mc,chest)) return false;
                 press(mc,4,"mode");
                 pause=1;
             }
@@ -307,24 +465,76 @@ final class EquipmentProbe {
             }
             case 23 -> {
                 if (heard("dynamiteomote")==0) return false;
+                if (guestClick==null) {
+                    check(heard("dynamiteomote")==1,"host remote duplicate");
+                    guestClick=useAsGuest(mc,"remote");
+                    return false;
+                }
+                if (!guestClick.isDone()) return false;
+                var origin=guestClick.join();
+                var clicks=sounds.stream().filter(s->s.getIdentifier().getPath().equals("tools/dynamiteomote")).toList();
+                if (clicks.size()<2) return false;
+                var guest=clicks.getLast();
+                check(clicks.size()==2 && origin.distanceToSqr(guest.getX(),guest.getY(),guest.getZ())<.05,
+                        "guest click did not play once at guest position");
+                System.out.println("IC2_REMOTE_HOST_PASS hostClick=1 guestClick=1 guestReceives=0");
                 commands(mc,give("weapon.mainhand","ic2:iodine_tablet"),"effect give @a ic2:radiation 12 0 true");
             }
             case 24 -> {
-                if (!id(hand).equals("ic2:iodine_tablet")) return false;
-                mc.gameMode.useItem(player,InteractionHand.MAIN_HAND);
+                if (!id(hand).equals("ic2:iodine_tablet") || !player.hasEffect(
+                        net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.get(Identifier.parse("ic2:radiation")).orElseThrow())) return false;
+                check(noSwing(mc.gameMode.useItem(player,InteractionHand.MAIN_HAND)),"tablet swing");
             }
             case 25 -> {
                 if (!hand.isEmpty() || heard("eat")==0) return false;
+                check(heard("eat")==1,"host tablet duplicate");
                 commands(mc,"effect clear @a","effect give @a minecraft:hunger 4 255 true",give("weapon.mainhand","ic2:filled_tin_can"));
                 pause=22;
             }
             case 26 -> {
                 if (!id(hand).equals("ic2:filled_tin_can") || !player.getFoodData().needsFood()) return false;
-                mc.gameMode.useItem(player,InteractionHand.MAIN_HAND);
+                var inventory=player.getInventory();
+                var contents=inventory.getNonEquipmentItems();
+                var saved=java.util.List.copyOf(contents);
+                int hunger=player.getFoodData().getFoodLevel();
+                try {
+                    for (int i=0;i<contents.size();i++) if (i!=inventory.getSelectedSlot())
+                        contents.set(i,new ItemStack(net.minecraft.world.item.Items.STONE,64));
+                    check(hand.use(player.level(),player,InteractionHand.MAIN_HAND)==InteractionResult.PASS,
+                            "full inventory must reject food");
+                    check(hand.getCount()==1 && player.getFoodData().getFoodLevel()==hunger,"client changed food");
+                } finally {
+                    java.util.Collections.copy(contents,saved);
+                }
+                check(noSwing(mc.gameMode.useItem(player,InteractionHand.MAIN_HAND)),"food swing");
+                System.out.println("IC2_FOOD_SWING_PASS can=none iodine=none full=pass");
             }
             case 27 -> {
                 if (heard("eat")<2 || id(hand).equals("ic2:filled_tin_can")) return false;
-                check(heard("eat")==2 && heard("dynamiteomote")==1 && heard("chainsaw/chainsaw_stop")==1
+                if (guestTablet==null) {
+                    check(heard("eat")==2,"host eating duplicate");
+                    guestTablet=useAsGuest(mc,"iodine_tablet");
+                    return false;
+                }
+                if (guestFood==null) {
+                    if (!hostEating(guestTablet,3)) return false;
+                    guestFood=useAsGuest(mc,"filled_tin_can");
+                    return false;
+                }
+                if (guestHelmet==null) {
+                    if (!hostEating(guestFood,4)) return false;
+                    System.out.println("IC2_FOOD_HOST_PASS manual=2 guest=2 guestReceives=0 atHost=2");
+                    guestHelmet=useAsGuest(mc,"guestHelmet");
+                    return false;
+                }
+                if (hostHelmet==null) {
+                    if (!hostEating(guestHelmet,5)) return false;
+                    hostHelmet=useAsGuest(mc,"hostHelmet");
+                    return false;
+                }
+                if (!hostEating(hostHelmet,6)) return false;
+                System.out.println("IC2_HELMET_HOST_PASS hostSelf=1 hostForGuest=1 guestSelf=1 eu=1000");
+                check(heard("eat")==6 && heard("dynamiteomote")==2 && heard("chainsaw/chainsaw_stop")==1
                         && heard("nanosabre/nanosabre_powerup")==1 && heard("nanosabre/nanosabre_swing")==1,
                         "duplicate one-shot sound");
                 commands(mc,"effect clear @a","effect give @a saturation 1 10 true","time set noon",
@@ -334,6 +544,7 @@ final class EquipmentProbe {
             }
             case 28 -> {
                 if (EnergizedItem.charge(chest)!=15000 || hud!=3 || !id(hand).equals("ic2:foam_sprayer")) return false;
+                check(heard("eat")==6,"late helmet duplicate");
                 attachmentTooltip(mc,chest);
                 check(Screen.getTooltipFromItem(mc,hand).stream().anyMatch(t->t.getString().contains("1742")),
                         "partial mB not included");
@@ -437,8 +648,12 @@ final class EquipmentProbe {
                 if (!id(head).equals("ic2:hazmat_helmet") || !id(hand).equals("ic2:uranium_235")) return false;
                 check(!player.hasEffect(Radiation.effect()),"hazmat did not protect");
                 var warning=Component.translatable("ic2.hud.radioactive").getString();
-                check(!warning.equals("ic2.hud.radioactive") && Screen.getTooltipFromItem(mc,hand).stream()
-                        .anyMatch(t->t.getString().equals(warning)),"radioactivity warning missing");
+                var context=net.minecraft.world.item.Item.TooltipContext.of(mc.level);
+                check(hand.getTooltipLines(context,player,net.minecraft.world.item.TooltipFlag.NORMAL).stream()
+                        .noneMatch(t->t.getString().equals(warning)),"unexpected basic radiation hint");
+                check(!warning.equals("ic2.hud.radioactive")
+                        && hand.getTooltipLines(context,player,net.minecraft.world.item.TooltipFlag.ADVANCED).stream()
+                        .anyMatch(t->t.getString().equals(warning)),"advanced radioactivity warning missing");
                 check(Hud.getMobEffectSprite(Radiation.effect()).equals(Hud.getMobEffectSprite(MobEffects.POISON)),
                         "radiation sprite");
                 capture(mc,"shielded",4);

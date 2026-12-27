@@ -1,5 +1,6 @@
 package ic2.port.legacydevices;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import java.util.HashSet;
@@ -11,7 +12,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
@@ -25,7 +25,6 @@ import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -33,6 +32,7 @@ import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -65,13 +65,13 @@ public final class LegacyContent {
         for (Kind kind : Kind.values()) {
             var block = blocks.register(kind.name, () -> new DeviceBlock(kind));
             items.register(kind.name, () -> new BlockItem(block.get(), item(kind.name).useBlockDescriptionPrefix()
-                    .rarity(kind == Kind.FABRICATOR ? Rarity.RARE : Rarity.UNCOMMON)) {
+                    .rarity(IndustrialMachineBlock.rarity(kind.name))) {
                 @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
                                                        Consumer<Component> lines, TooltipFlag flag) {
                     super.appendHoverText(stack, context, display, lines, flag);
                     if (!kind.alternative.isEmpty()) lines.accept(Component.translatable("tooltip.ic2.legacy.replacement",
                             Component.translatable("block.ic2." + kind.alternative)));
-                    if (kind == Kind.BENCH) lines.accept(Component.translatable("gui.ic2.matter.stencil"));
+                    if (kind == Kind.BENCH && flag.isAdvanced()) lines.accept(Component.translatable("gui.ic2.matter.stencil"));
                 }
             });
         }
@@ -104,18 +104,23 @@ public final class LegacyContent {
                 return InteractionResult.FAIL;
             if (!level.isClientSide()) {
                 if (!level.setBlockAndUpdate(pos, fluid.defaultBlockState())) return InteractionResult.FAIL;
-                level.playSound(null, pos, fluid == Blocks.WATER ? SoundEvents.BUCKET_EMPTY : SoundEvents.BUCKET_EMPTY_LAVA,
-                        SoundSource.BLOCKS, 1, 1);
                 context.getItemInHand().consume(1, player);
             }
+            // 1.12.2 liquids inherited the stone placement sound. The actor hears
+            // it locally and the server sends it only to the other players.
+            var sounds = Blocks.STONE.defaultBlockState().getSounds(level);
+            var place = sounds.placeSound();
+            if (place.isPresent()) level.playSound(player, pos, place.get().value(), SoundSource.BLOCKS,
+                    (sounds.volume() + 1) / 2, sounds.pitch() * .8f);
             return InteractionResult.SUCCESS;
         }
     }
 
-    static final class DeviceBlock extends BaseEntityBlock {
+    static final class DeviceBlock extends IndustrialMachineBlock {
         final Kind kind;
         DeviceBlock(Kind kind) {
-            super(Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(kind.name)))
+            super(Properties.of().mapColor(MapColor.METAL)
+                .setId(ResourceKey.create(Registries.BLOCK, id(kind.name)))
                     .strength(2, 10).pushReaction(PushReaction.IMMOVEABLE));
             this.kind = kind;
             registerDefaultState(defaultBlockState().setValue(HORIZONTAL_FACING, Direction.NORTH).setValue(LIT, false));
@@ -128,7 +133,9 @@ public final class LegacyContent {
         }
         @Override public LegacyEntity newBlockEntity(BlockPos pos, BlockState state) { return type.get().create(pos, state); }
         @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> actual) {
-            return level.isClientSide() || kind == Kind.TERMINAL ? null : createTickerHelper(actual, type.get(), LegacyEntity::tick);
+            if (level.isClientSide())
+                return kind == Kind.FABRICATOR ? createTickerHelper(actual, type.get(), LegacyEntity::clientTick) : null;
+            return kind == Kind.TERMINAL ? null : createTickerHelper(actual, type.get(), LegacyEntity::tick);
         }
         @Override protected boolean hasAnalogOutputSignal(BlockState state) { return kind != Kind.TERMINAL; }
         @Override protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction side) {

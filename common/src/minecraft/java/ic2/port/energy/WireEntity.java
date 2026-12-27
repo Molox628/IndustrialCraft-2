@@ -13,10 +13,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -78,6 +77,10 @@ public final class WireEntity extends BlockEntity {
         foamColor = next == HARD ? DyeColor.LIGHT_GRAY : DyeColor.WHITE;
         surface = 0;
         skins.clear();
+        // WirePredictionMixin suppresses the local break. Notify the miner and observers
+        // once, before the tile update replaces their view of the removed coating.
+        if (next == NONE)
+            level.levelEvent(LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK, worldPosition, Block.getId(getBlockState()));
         updateCasing();
         return true;
     }
@@ -166,9 +169,8 @@ public final class WireEntity extends BlockEntity {
     public void melt(ServerLevel world) {
         if (isRemoved() || level != world || !world.isLoaded(worldPosition)
                 || world.getBlockEntity(worldPosition) != this || !world.removeBlock(worldPosition, false)) return;
-        var random = world.getRandom();
-        world.playSound(null, worldPosition, SoundEvents.GENERIC_BURN, SoundSource.BLOCKS,
-                .5f, 2.6f + (random.nextFloat() - random.nextFloat()) * .8f);
+        // IC2 used independent random positions. A cosmetic effect must not advance world RNG.
+        var random = java.util.concurrent.ThreadLocalRandom.current();
         for (int i = 0; i < 8; i++)
             world.sendParticles(ParticleTypes.LARGE_SMOKE, worldPosition.getX() + random.nextDouble(),
                     worldPosition.getY() + 1.2, worldPosition.getZ() + random.nextDouble(), 1, 0, 0, 0, 0);

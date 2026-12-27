@@ -27,26 +27,22 @@ final class MachineRecipeLinks implements IGuiContainerHandler<MachineScreen> {
                     IGuiClickableArea.createBasic(99,55,16,13,drain,fill));
         }
         if (menu.name.equals("metal_former"))
-            return List.of(IGuiClickableArea.createBasic(52,39,46,9,machines.get(menu.name)));
+            return List.of(RecipeButtonArea.button(52,39,46,9,machines.get(menu.name)));
         if (menu.name.equals("canner")) {
             int mode = menu.value(5);
             IRecipeType<?> type = mode >= 1 && mode <= 3 ? MachineCannerJei.type(mode) : machines.get(menu.name);
-            return List.of(IGuiClickableArea.createBasic(74,22,23,14,type));
+            return List.of(RecipeButtonArea.button(74,22,23,14,type));
         }
         var areas = new ArrayList<IGuiClickableArea>();
         for (var w : menu.layout.widgets()) {
             if (!w.type().equals("button")) continue;
-            if (w.event().equals("minecraft.smelting")) {
-                areas.add(IGuiClickableArea.createBasic(w.x(),w.y(),w.width(),w.height(),
-                        machines.get("electric_furnace"),RecipeTypes.SMELTING));
-                continue;
-            }
             IRecipeType<?> category = switch (w.event()) {
+                case "minecraft.smelting" -> RecipeTypes.SMELTING;
                 case "minecraft.fuel" -> RecipeTypes.SMELTING_FUEL;
                 case "solid_canner" -> IRecipeType.create("ic2","solid_canner",Recipes.Recipe.class);
                 default -> machines.get(w.event());
             };
-            if (category != null) areas.add(IGuiClickableArea.createBasic(w.x(),w.y(),w.width(),w.height(),category));
+            if (category != null) areas.add(RecipeButtonArea.button(w.x(),w.y(),w.width(),w.height(),category));
         }
         return areas;
     }

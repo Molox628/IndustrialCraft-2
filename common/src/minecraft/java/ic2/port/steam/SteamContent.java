@@ -14,6 +14,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class SteamContent {
@@ -37,6 +38,7 @@ public final class SteamContent {
         for (var type : SteamMachine.Type.values()) {
             String name = type.id();
             var block = BLOCKS.register(name, () -> SteamBlock.create(type, BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
                     .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                     .strength(2,10).pushReaction(PushReaction.IMMOVEABLE)));
             blocks.add(block);

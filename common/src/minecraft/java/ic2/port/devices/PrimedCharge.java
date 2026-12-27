@@ -9,7 +9,7 @@ import ic2.port.explosion.Explosions;
 import ic2.port.materials.WrenchItem;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
-import net.minecraft.core.particles.ParticleTypes;
+import ic2.port.audio.MachineSmoke;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -90,7 +90,7 @@ public final class PrimedCharge extends PrimedTnt {
         int fuse=getFuse();
         if(fuse>0) {
             setFuse(fuse-1);
-            if(level().isClientSide()) level().addParticle(ParticleTypes.SMOKE,getX(),getY()+.5,getZ(),0,0,0);
+            if(level().isClientSide()) level().addParticle(MachineSmoke.LOCAL,getX(),getY()+.5,getZ(),0,0,0);
             return;
         }
         if(level() instanceof ServerLevel server) {

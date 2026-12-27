@@ -37,7 +37,10 @@ final class FarmMachineEntity extends IndustrialInventory implements EnergyNode,
 
     private final FarmLayout layout;
     private final boolean matron;
-    private int energy, position, water, herbicide;
+    private int energy, water, herbicide;
+    // Both machines restart at (-4, -1, -4) on construction and increment X before scanning.
+    // Older port saves may include "position". It is deliberately ignored.
+    private int position;
 
     FarmMachineEntity(BlockPos pos, BlockState state) {
         super(CropContent.machineType.get(), pos, state, state.getBlock() == CropContent.matron.get() ? 2 : 3);
@@ -238,7 +241,6 @@ final class FarmMachineEntity extends IndustrialInventory implements EnergyNode,
     @Override protected void saveAdditional(ValueOutput out) {
         super.saveAdditional(out);
         out.putInt("eu", energy);
-        out.putInt("position", position);
         out.putInt("water", water);
         out.putInt("weedEx", herbicide);
     }
@@ -246,7 +248,6 @@ final class FarmMachineEntity extends IndustrialInventory implements EnergyNode,
         if (nativeTransferPending()) return;
         super.loadAdditional(in);
         energy = Math.clamp(in.getIntOr("eu", 0), 0, FarmLayout.CAPACITY);
-        position = Math.clamp(in.getIntOr("position", 0), 0, 242);
         water = Math.clamp(in.getIntOr("water", 0), 0, FarmLayout.TANK);
         herbicide = Math.clamp(in.getIntOr("weedEx", 0), 0, FarmLayout.TANK);
     }

@@ -41,6 +41,57 @@ class AutomationLayoutTest {
         }
     }
 
+    private static void checkArea(ControlArea area,int action,int x,int y,int right,int bottom,boolean direct) {
+        assertEquals(action,area.action());
+        assertTrue(area.contains(x,y));
+        assertTrue(area.contains(right,bottom));
+        assertTrue(area.contains(right+0.9,bottom+0.9));
+        assertFalse(area.contains(x-0.1,y));
+        assertFalse(area.contains(x,y-0.1));
+        assertFalse(area.contains(right+1,y));
+        assertFalse(area.contains(x,bottom+1));
+        assertTrue(area.accepts(true));
+        assertEquals(direct,area.accepts(false));
+    }
+
+    @Test void weightedAndSortingIncludeLastPixelWithoutGrowingTheSprite() {
+        for (var kind : new Automation[]{WEIGHTED_ITEM_DISTRIBUTOR,WEIGHTED_FLUID_DISTRIBUTOR}) {
+            var buttons = of(kind,false).controls();
+            assertEquals(30,buttons.size());
+            for (int i = 0; i < 30; i++) {
+                int x = 63+i%6*18, y = 17+i/6*18;
+                checkArea(buttons.get(i),i,x,y,x+16,y+16,false);
+                assertEquals(16,buttons.get(i).width());
+                assertEquals(16,buttons.get(i).height());
+            }
+        }
+        var sorting = of(SORTING_MACHINE,false).controls();
+        assertEquals(6,sorting.size());
+        for (int i = 0; i < 6; i++) {
+            checkArea(sorting.get(i),i,42,18+20*i,60,36+20*i,false);
+            assertEquals(18,sorting.get(i).width());
+            assertEquals(18,sorting.get(i).height());
+        }
+    }
+
+    @Test void directFluidActionsAcceptAnyButtonOnlyInsideThePrintedTargets() {
+        var mode = of(FLUID_DISTRIBUTOR,false).controls();
+        assertEquals(1,mode.size());
+        checkArea(mode.getFirst(),0,117,58,135,66,true);
+        var regulator = of(FLUID_REGULATOR,false).controls();
+        assertEquals(10,regulator.size());
+        int[] delta = {1000,100,10,1,-1000,-100,-10,-1};
+        for (int i = 0; i < 8; i++) {
+            int x = 102+10*(i%4), y = i<4?44:68;
+            checkArea(regulator.get(i),i,x,y,x+8,y+8,true);
+            assertEquals(delta[i],rateDelta(regulator.get(i).action()));
+        }
+        checkArea(regulator.get(8),8,151,44,161,52,true);
+        checkArea(regulator.get(9),9,151,68,161,76,true);
+        assertTrue(of(BATCH_CRAFTER,false).controls().isEmpty());
+        for (var kind : Automation.values()) if (retired(kind).length > 0) assertTrue(of(kind,true).controls().isEmpty());
+    }
+
     @Test void samplesCopyOneOrAnEntireBatchAndNeverExceedTheItemLimit() {
         assertEquals(7,sampleCount(0,7,false,64,false));
         assertEquals(8,sampleCount(7,7,true,64,true));

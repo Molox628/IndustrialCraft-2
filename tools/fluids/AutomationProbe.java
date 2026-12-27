@@ -1,6 +1,7 @@
 package ic2test.cells;
 
 import com.mojang.authlib.GameProfile;
+import dev.architectury.event.events.common.InteractionEvent;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -12,21 +13,40 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.WorldlyContainer;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Rarity;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** Exercise production menu clicks through vanilla interfaces. No production IC2 class or packet is imported. */
 final class AutomationProbe {
@@ -243,6 +263,438 @@ final class AutomationProbe {
             check(menu.getCarried().isEmpty() && menu.getSlot(0).hasItem()
                     && !menu.getSlot(36).hasItem(),"armor did not return");
             player.getInventory().clearContent();
+        }
+    }
+
+    static void storage(ServerLevel level) {
+        var test = new StorageTest(level);
+        test.defaults();
+        test.box("wooden_storage_box", 27);
+        test.box("bronze_storage_box", 45);
+        test.box("iron_storage_box", 45);
+        test.box("steel_storage_box", 63);
+        test.box("iridium_storage_box", 126);
+        test.patterns();
+        test.harvest("macerator", "machine", Direction.NORTH);
+        test.harvest("mv_transformer", "machine", Direction.NORTH);
+        test.harvest("lv_transformer", "lv_transformer", Direction.NORTH);
+        test.harvest("geo_generator", "generator", Direction.UP);
+        test.harvest("iron_furnace", "iron_furnace", Direction.EAST);
+        test.harvest("chargepad_mfe", "chargepad_mfe", Direction.UP);
+        test.harvest("terraformer", "advanced_machine", Direction.NORTH);
+        test.offhand();
+        test.energyDrops("mfe", "machine");
+        test.energyDrops("mfsu", "advanced_machine");
+        test.energyDrops("cesu", "cesu");
+        test.retainedEnergy();
+        test.padContacts();
+    }
+
+    /** Exercise real block removal, loot and item placement in a disposable test chunk. */
+    private static final class StorageTest {
+        private final ServerLevel level;
+        private final CargoIntegrityProbe.Actor player;
+        private final AABB area = new AABB(TARGET).inflate(1);
+        private String id;
+
+        StorageTest(ServerLevel level) {
+            this.level = level;
+            player = new CargoIntegrityProbe.Actor(level, "StorageTest");
+            player.setPos(13.5, 210, 8.5);
+        }
+
+        private void require(boolean ok, String message) {
+            if (!ok) throw new AssertionError(id + " " + message);
+        }
+
+        void defaults() {
+            int machines = 0;
+            try (var rows = new BufferedReader(new InputStreamReader(
+                    AutomationProbe.class.getResourceAsStream("harvest.tsv"), StandardCharsets.UTF_8))) {
+                rows.readLine();
+                for (String line; (line = rows.readLine()) != null;) {
+                    var fields = line.split("\t");
+                    id = fields[0].equals("scanner") ? "scanner_machine" : fields[0];
+                    if (Set.of("invalid","barrel","wall","cable","splitter_cable","detector_cable","crop",
+                            "fluid_pipe","luminator_flat","creative_generator").contains(id)) continue;
+                    var entry = item(id);
+                    require(new ItemStack(entry).get(DataComponents.RARITY) == Rarity.valueOf(fields[5]), "rarity");
+                    if (fields[2].equals("None")) continue; // Explosives have a separate interaction.
+                    var state = ((BlockItem)entry).getBlock().defaultBlockState();
+                    require(ic2.port.materials.WrenchItem.targetable(state), "not targetable");
+                    var supported = Set.of(fields[4].split(","));
+                    for (var side : Direction.values()) {
+                        boolean valid = Boolean.parseBoolean(fields[3]) && supported.contains(side.name())
+                                && state.getValueOrElse(BlockStateProperties.FACING, null) != side
+                                && state.getValueOrElse(BlockStateProperties.HORIZONTAL_FACING, null) != side
+                                && state.getValueOrElse(BlockStateProperties.FACING_HOPPER, null) != side;
+                        require(ic2.port.materials.WrenchItem.accepts(state, side) == valid, "rotation " + side);
+                    }
+                    String expected = switch (fields[1]) {
+                        case "Machine" -> "machine";
+                        case "AdvMachine" -> "advanced_machine";
+                        case "Generator" -> "generator";
+                        case "Self" -> id;
+                        default -> throw new AssertionError(line);
+                    };
+                    var mined = net.minecraft.world.level.block.Block.getDrops(state,level,TARGET,null,player,
+                            new ItemStack(Items.DIAMOND_PICKAXE));
+                    require(mined.size()==1 && mined.getFirst().is(item(expected)) && mined.getFirst().getCount()==1,
+                            "default drop " + mined + " expected " + expected);
+                    if (!id.endsWith("_storage_box") && !id.endsWith("_tank"))
+                        require(net.minecraft.world.level.block.Block.getDrops(state,level,TARGET,null,player,
+                                ItemStack.EMPTY).isEmpty(), "bare hand returned a machine or casing");
+                    if (!id.equals(expected)) {
+                        var precise = net.minecraft.world.level.block.Block.getDrops(state,level,TARGET,null,player,
+                                new ItemStack(item("wrench_new")));
+                        require(precise.size()==1 && precise.getFirst().is(entry), "precision drop");
+                    }
+                    machines++;
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            require(machines == 102, "machine count " + machines);
+            System.out.println("IC2_MACHINE_DEFAULTS_PASS " + machines);
+        }
+
+        private BaseContainerBlockEntity start(String name) {
+            id = name;
+            require(level.isEmptyBlock(TARGET) && drops().isEmpty(), "storage test site occupied");
+            var block = BuiltInRegistries.BLOCK.getOptional(Identifier.fromNamespaceAndPath("ic2", id)).orElseThrow();
+            level.setBlockAndUpdate(TARGET, block.defaultBlockState());
+            return (BaseContainerBlockEntity)level.getBlockEntity(TARGET);
+        }
+
+        private java.util.List<ItemEntity> drops() {
+            return level.getEntitiesOfClass(ItemEntity.class, area, e -> !e.isRemoved());
+        }
+
+        private void wrench(Direction side) {
+            var tool = new ItemStack(item("wrench"));
+            player.setItemInHand(InteractionHand.MAIN_HAND, tool);
+            require(InteractionEvent.RIGHT_CLICK_BLOCK.invoker()
+                    .click(player, InteractionHand.MAIN_HAND, TARGET, side).isTrue()
+                    && level.isEmptyBlock(TARGET) && tool.getDamageValue() == 10, "wrench removal");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+
+        private ItemStack take(String name) {
+            var entity = drops().stream().filter(e -> e.getItem().is(item(name))).findFirst()
+                    .orElseThrow(() -> new AssertionError(id + " missing " + name));
+            var stack = entity.getItem();
+            require(stack.getCount() == 1, "duplicate " + name);
+            var ops = level.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+            var nbt = ItemStack.CODEC.encodeStart(ops, stack).getOrThrow();
+            entity.discard();
+            return ItemStack.CODEC.parse(ops, nbt).getOrThrow();
+        }
+
+        private BaseContainerBlockEntity place(ItemStack box) {
+            player.setItemInHand(InteractionHand.MAIN_HAND, box);
+            var hit = new BlockHitResult(Vec3.atCenterOf(TARGET), Direction.UP, TARGET, false);
+            var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, box, hit);
+            require(((BlockItem)box.getItem()).place(context).consumesAction()
+                    && player.getInventory().isEmpty(), "placement must consume the block item");
+            return (BaseContainerBlockEntity)level.getBlockEntity(TARGET);
+        }
+
+        void retainedEnergy() {
+            var malformed = new ItemStack(item("mfe"));
+            CustomData.update(DataComponents.CUSTOM_DATA, malformed, tag -> tag.putLong("ic2StoredEu", 4294968296L));
+            require(ic2.port.energy.StorageSlots.retainedExact(malformed, 4000000) == 0, "wrapped energy");
+            var tested = new HashSet<String>();
+            try (var rows = new BufferedReader(new InputStreamReader(
+                    AutomationProbe.class.getResourceAsStream("retained.tsv"), StandardCharsets.UTF_8))) {
+                require("block\twrench\tstart\tdrop\teu".equals(rows.readLine()), "retention header");
+                for (String line; (line = rows.readLine()) != null;) {
+                    var fields = line.split("\t");
+                    id = fields[0];
+                    boolean useWrench = Boolean.parseBoolean(fields[1]);
+                    double initial = Double.parseDouble(fields[2]), expected = Double.parseDouble(fields[4]);
+                    require(tested.add(id + "/" + useWrench + "/" + initial), "duplicate " + line);
+                    require(level.isEmptyBlock(TARGET) && drops().isEmpty(), "unclean retention site");
+                    var input = new ItemStack(item(id));
+                    CustomData.update(DataComponents.CUSTOM_DATA, input, tag -> {
+                        // Whole EU must still load from pre-fraction items.
+                        tag.putInt("ic2StoredEu", (int)initial);
+                        if (initial != (int)initial) tag.putDouble("ic2StoredEuFraction", initial - (int)initial);
+                    });
+                    var tile = reloadEnergy(input, initial);
+                    var output = removeEnergy(tile, useWrench, expected);
+                    if (expected == 0) continue; // MFE/MFSU casings cannot be placed as storage.
+                    tile = reloadEnergy(output, expected);
+                    if (initial == 1001) {
+                        output = removeEnergy(tile, true, 640.6400000000001);
+                        reloadEnergy(output, 640.6400000000001);
+                    }
+                    level.setBlockAndUpdate(TARGET, Blocks.AIR.defaultBlockState());
+                }
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+            require(tested.size() == 90 && drops().isEmpty(), "retention cases or stray drops");
+            System.out.println("IC2_FRACTIONAL_STORAGE_PASS " + tested.size());
+        }
+
+        void padContacts() {
+            var alice = new CargoIntegrityProbe.Actor(level, "PadAlice");
+            var bob = new CargoIntegrityProbe.Actor(level, "PadBob");
+            var pad = start("chargepad_batbox");
+            try {
+                var data = new CompoundTag();
+                data.putInt("ic2Energy", 77);
+                pad.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+                for (var actor : java.util.List.of(alice, bob)) {
+                    actor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item("re_battery")));
+                }
+                // Leave before the first tick. Only the last contact gets two 32 EU packets.
+                touchPad(alice);
+                touchPad(bob);
+                for (int window = 0; window < 2; window++) {
+                    padWindow(pad.getType());
+                    checkEnergy(pad.saveCustomOnly(level.registryAccess()), "ic2Energy", 13);
+                    require(customInt(alice.getMainHandItem(), "ic2Charge") == 0
+                            && customInt(bob.getMainHandItem(), "ic2Charge") == 64,
+                            "last contact or repeated charge in window " + window);
+                }
+                // Reverse contact order. Only 13 EU remain.
+                touchPad(bob);
+                touchPad(alice);
+                padWindow(pad.getType());
+                checkEnergy(pad.saveCustomOnly(level.registryAccess()), "ic2Energy", 0);
+                require(customInt(alice.getMainHandItem(), "ic2Charge") == 13
+                        && customInt(bob.getMainHandItem(), "ic2Charge") == 64, "reversed contacts or overdraft");
+            } finally {
+                level.removeBlock(TARGET, false);
+            }
+        }
+
+        private void touchPad(Player actor) {
+            var top = Vec3.atBottomCenterOf(TARGET).add(0, 15.0 / 16, 0);
+            actor.setPos(top);
+            require(level.noCollision(actor, actor.getBoundingBox()), "blocked pad");
+            actor.applyEffectsFromBlocks(top.add(0, .25, 0), top);
+            actor.setPos(top.add(0, 2, 0));
+        }
+
+        private <T extends BlockEntity> void padWindow(BlockEntityType<T> type) {
+            // Two server ticker calls cover one charging interval for either initial phase.
+            for (int tick = 0; tick < 2; tick++) {
+                var state = level.getBlockState(TARGET);
+                state.getTicker(level, type).tick(level, TARGET, state, type.getBlockEntity(level, TARGET));
+            }
+        }
+
+        private void checkEnergy(CompoundTag data, String key, double expected) {
+            double fraction = data.getDoubleOr(key + "Fraction", 0);
+            require(data.getIntOr(key, 0) == (int)expected && fraction >= 0 && fraction < 1
+                    && (int)expected + fraction == expected, key + " expected " + expected + " in " + data);
+        }
+
+        private BaseContainerBlockEntity reloadEnergy(ItemStack stack, double expected) {
+            var placed = place(stack);
+            require(placed.isEmpty(), "placement generated inventory");
+            var data = placed.saveCustomOnly(level.registryAccess());
+            checkEnergy(data, "ic2Energy", expected);
+            level.setBlockAndUpdate(TARGET, Blocks.AIR.defaultBlockState());
+            var fresh = start(id);
+            fresh.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+            checkEnergy(fresh.saveCustomOnly(level.registryAccess()), "ic2Energy", expected);
+            return fresh;
+        }
+
+        private ItemStack removeEnergy(BaseContainerBlockEntity tile, boolean useWrench, double expected) {
+            if (useWrench) {
+                var state = tile.getBlockState();
+                wrench(state.getValueOrElse(BlockStateProperties.FACING,
+                        state.getValueOrElse(BlockStateProperties.FACING_HOPPER,
+                                state.getValueOrElse(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH))));
+            } else mine(Items.DIAMOND_PICKAXE);
+            require(drops().size() == 1, "energy removal must produce exactly one drop");
+            var drop = take(useWrench ? id : switch (id) {
+                case "mfe" -> "machine";
+                case "mfsu" -> "advanced_machine";
+                default -> id;
+            });
+            checkEnergy(drop.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag(), "ic2StoredEu", expected);
+            return drop;
+        }
+
+        void offhand() {
+            for (String id : new String[]{"reactor_redstone_port", "macerator"}) {
+                var block = BuiltInRegistries.BLOCK.getOptional(Identifier.fromNamespaceAndPath("ic2", id)).orElseThrow();
+                level.setBlockAndUpdate(TARGET, block.defaultBlockState());
+                var pick = new ItemStack(Items.DIAMOND_PICKAXE);
+                var tool = new ItemStack(item("wrench"));
+                player.setItemInHand(InteractionHand.MAIN_HAND, pick);
+                player.setItemInHand(InteractionHand.OFF_HAND, tool);
+                require(InteractionEvent.RIGHT_CLICK_BLOCK.invoker()
+                        .click(player, InteractionHand.OFF_HAND, TARGET, Direction.NORTH).isTrue()
+                        && level.isEmptyBlock(TARGET) && tool.getDamageValue() == 10 && pick.getDamageValue() == 0
+                        && drops().size() == 1 && take(id).getCount() == 1, "offhand " + id);
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            }
+        }
+
+        private void mine(Item tool) {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(tool));
+            var held = player.getMainHandItem();
+            if (tool == item("wrench_new"))
+                require(held.getDestroySpeed(level.getBlockState(TARGET)) == 6, "precision speed");
+            require(player.gameMode.destroyBlock(TARGET) && level.isEmptyBlock(TARGET), "mining with " + tool);
+            if (tool == item("wrench_new")) require(held.getDamageValue() == 1, "precision wear");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+
+        // TeBlock.DefaultDrop; ItemToolWrench falls back to removal on an unchanged or invalid side.
+        void harvest(String name, String ordinary, Direction removalSide) {
+            start(name);
+            mine(Items.DIAMOND_PICKAXE);
+            require(drops().size() == 1 && ItemStack.matches(take(ordinary), new ItemStack(item(ordinary))),
+                    "ordinary mining must drop one " + ordinary);
+            start(name);
+            wrench(removalSide);
+            require(drops().size() == 1 && ItemStack.matches(take(name), new ItemStack(item(name))),
+                    "wrench must return one machine");
+        }
+
+        private boolean clickEast() {
+            return InteractionEvent.RIGHT_CLICK_BLOCK.invoker()
+                    .click(player, InteractionHand.MAIN_HAND, TARGET, Direction.EAST).isTrue();
+        }
+
+        private static int customInt(ItemStack stack, String key) {
+            return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getIntOr(key, 0);
+        }
+
+        // TileEntityElectricBlock.adjustDrop retains 80% only for a wrench or DefaultDrop.Self.
+        void energyDrops(String name, String ordinary) {
+            var tile = start(name);
+            var data = new CompoundTag();
+            data.putInt("ic2Energy", 1000);
+            data.putInt("ic2Mode", 1);
+            tile.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+            var battery = new ItemStack(item("re_battery"));
+            battery.set(DataComponents.CUSTOM_NAME, Component.literal("Test cell"));
+            tile.setItem(0, battery.copy());
+            var viewer = new CargoIntegrityProbe.Actor(level, "PowerViewer");
+            viewer.setPos(13.5, 210, 8.5);
+            var old = tile.createMenu(1, viewer.getInventory(), viewer);
+            viewer.containerMenu = old;
+            require(old.stillValid(viewer) && ItemStack.matches(old.getSlot(40).getItem(), battery), "live socket");
+
+            var tool = new ItemStack(item("electric_wrench"));
+            CustomData.update(DataComponents.CUSTOM_DATA, tool, tag -> tag.putInt("ic2Charge", 1099));
+            player.setItemInHand(InteractionHand.MAIN_HAND, tool);
+            require(clickEast() && tile.getBlockState().getValue(BlockStateProperties.FACING) == Direction.EAST
+                    && customInt(tool, "ic2Charge") == 999, "100 EU rotation");
+            require(!clickEast() && level.getBlockEntity(TARGET) == tile && old.stillValid(viewer)
+                    && customInt(tool, "ic2Charge") == 999 && drops().isEmpty(), "undercharged removal");
+            CustomData.update(DataComponents.CUSTOM_DATA, tool, tag -> tag.putInt("ic2Charge", 1000));
+            require(clickEast() && level.isEmptyBlock(TARGET) && !tool.isEmpty() && customInt(tool, "ic2Charge") == 0,
+                    "exact 1000 EU removal");
+            require(!clickEast() && drops().size() == 2 && ItemStack.matches(take("re_battery"), battery),
+                    "duplicate removal or socket loss");
+            require(!old.stillValid(viewer) && old.quickMoveStack(viewer, 40).isEmpty()
+                    && viewer.getInventory().isEmpty(), "withdrawal from stale socket");
+            viewer.containerMenu = viewer.inventoryMenu;
+            old.removed(viewer);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+
+            for (int retained : new int[]{800, 640}) {
+                var drop = take(name);
+                require(customInt(drop, "ic2StoredEu") == retained && drops().isEmpty(), "drop EU " + retained);
+                var placed = place(drop);
+                var saved = placed.saveCustomOnly(level.registryAccess());
+                require(placed.isEmpty() && saved.getIntOr("ic2Energy", -1) == retained
+                        && saved.getIntOr("ic2Mode", -1) == 0, "placed EU, inventory or mode " + retained);
+                if (retained == 800) mine(item("wrench_new"));
+                else {
+                    placed.setItem(0, battery.copy());
+                    mine(Items.DIAMOND_PICKAXE);
+                }
+            }
+            require(drops().size() == 2 && ItemStack.matches(take("re_battery"), battery),
+                    "ordinary mining socket count");
+            var result = take(ordinary);
+            require(name.equals(ordinary) ? customInt(result, "ic2StoredEu") == 512
+                    : ItemStack.matches(result, new ItemStack(item(ordinary))), "ordinary drop or retained EU");
+            require(drops().isEmpty() && player.getInventory().isEmpty(), "unexpected leftovers");
+        }
+
+        // TileEntityStorageBox.adjustDrop/onPlaced carry the inventory, getAuxDrops is empty.
+        void box(String name, int size) {
+            var tile = start(name);
+            require(tile.getContainerSize() == size, "storage capacity");
+            require(tile.getBlockState().getSounds().orElseThrow() == (size == 27 ? BlockSoundSets.WOOD : BlockSoundSets.METAL), "material sound");
+            var first = new ItemStack(Items.DIAMOND, 3);
+            var last = new ItemStack(Items.AMETHYST_SHARD, 17);
+            last.set(DataComponents.CUSTOM_NAME, Component.literal("Storage slot " + (size - 1)));
+            tile.setItem(0, first.copy());
+            tile.setItem(size - 1, last.copy());
+            for (boolean useWrench : new boolean[]{false, true}) {
+                var old = tile.createMenu(1, player.getInventory(), player);
+                player.containerMenu = old;
+                require(old.stillValid(player), "initial menu");
+                if (useWrench) wrench(Direction.NORTH);
+                else require(level.destroyBlock(TARGET, true), "normal removal");
+                require(drops().size() == 1, "expected only a packed box, got " + drops().size() + " drops");
+                var packed = take(id);
+                require(packed.get(DataComponents.RARITY) == (size == 126 ? Rarity.EPIC
+                        : size == 63 ? Rarity.UNCOMMON : Rarity.COMMON), "storage rarity");
+                require(packed.getMaxStackSize() == 1 && packed.has(DataComponents.CONTAINER), "missing packed contents");
+                require(!old.stillValid(player) && old.quickMoveStack(player, 0).isEmpty()
+                        && player.getInventory().isEmpty(), "withdrawal from removed box");
+                var stale = (WorldlyContainer)tile;
+                require(!stale.canPlaceItemThroughFace(1, first, Direction.UP)
+                        && !stale.canTakeItemThroughFace(0, first, Direction.DOWN), "removed box automation");
+                player.containerMenu = player.inventoryMenu;
+                old.removed(player);
+                var placed = place(packed.copy());
+                require(placed != null && placed != tile && placed.getContainerSize() == size, "replacement inventory");
+                var sided = (WorldlyContainer)placed;
+                require(placed.canPlaceItem(1, new ItemStack(item(id))) && !placed.canPlaceItem(1, packed)
+                        && !sided.canPlaceItemThroughFace(1, packed, Direction.UP), "nested storage");
+                for (int i = 0; i < size; i++) {
+                    var expected = i == 0 ? first : i == size - 1 ? last : ItemStack.EMPTY;
+                    require(ItemStack.matches(expected, placed.getItem(i)), "changed contents at slot " + i);
+                }
+                require(drops().isEmpty(), "loose items after placing box");
+                tile = placed;
+            }
+            tile.clearContent();
+            level.setBlockAndUpdate(TARGET, Blocks.AIR.defaultBlockState());
+        }
+
+        void patterns() {
+            var tile = start("pattern_storage");
+            var patterns = new ListTag();
+            patterns.add(StringTag.valueOf("minecraft:diamond"));
+            patterns.add(StringTag.valueOf("minecraft:stone"));
+            var data = new CompoundTag();
+            data.put("patterns", patterns.copy());
+            tile.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+            var disk = new ItemStack(item("crystal_memory"));
+            CustomData.update(DataComponents.CUSTOM_DATA, disk, t -> t.putString("ic2Pattern", "minecraft:gold_ingot"));
+            tile.setItem(2, disk.copy());
+            wrench(tile.getBlockState().getValue(BlockStateProperties.HORIZONTAL_FACING));
+            require(drops().size() == 2 && ItemStack.matches(take("crystal_memory"), disk), "lost or duplicated disk");
+            var packed = take(id);
+            require(patterns.equals(packed.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
+                    .copyTag().getListOrEmpty("ic2Patterns")), "pattern drop");
+            var restored = place(packed);
+            require(restored.isEmpty() && patterns.equals(restored.saveCustomOnly(level.registryAccess())
+                    .getListOrEmpty("patterns")), "pattern restore or second disk");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item("wrench_new")));
+            require(player.gameMode.destroyBlock(TARGET) && drops().size() == 1, "precision mining");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            restored = place(take(id));
+            require(patterns.equals(restored.saveCustomOnly(level.registryAccess())
+                    .getListOrEmpty("patterns")), "precision pattern restore");
+            require(level.destroyBlock(TARGET, true) && drops().size() == 1
+                    && !take("advanced_machine").has(DataComponents.CUSTOM_DATA), "ordinary pattern storage drop");
         }
     }
 

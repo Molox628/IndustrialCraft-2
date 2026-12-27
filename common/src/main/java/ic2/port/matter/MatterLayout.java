@@ -16,6 +16,12 @@ public record MatterLayout(String name, int height, List<Cell> cells, List<Butto
         public boolean writable() { return group != Group.OUTPUT && group != Group.RETURN && group != Group.GHOST; }
     }
     public record Button(int event, int x, int y, int width, int height, String label) {}
+    /** The shared edge of the disk arrows belongs to import. One click must never write both ways. */
+    public int hitWidth(Button button) {
+        for (var next : buttons)
+            if (next.x == button.x + button.width && next.y == button.y) return button.width;
+        return button.width + 1;
+    }
     /** Only the dynamic mass fabricator builds the machine slots before the player's inventory. */
     public int playerStart() { return name.equals(MASS) ? cells.size() : 0; }
     public int machineStart() { return name.equals(MASS) ? 0 : 36; }
@@ -95,16 +101,23 @@ public record MatterLayout(String name, int height, List<Cell> cells, List<Butto
 
     public static List<String> upgrades(String name) {
         if (name.equals(SCANNER) || name.equals(STORAGE)) return List.of();
-        var result = new ArrayList<>(List.of("transformer_upgrade","ejector_upgrade","pulling_upgrade",
-                "advanced_ejector_upgrade","advanced_pulling_upgrade"));
+        // The info button lists compatible upgrades in Experimental registration order.
+        var result = new ArrayList<String>();
+        if (name.equals(REPLICATOR)) result.add("overclocker_upgrade");
+        result.add("transformer_upgrade");
+        if (name.equals(REPLICATOR)) result.add("energy_storage_upgrade");
         if (!name.equals(BENCH)) result.add("redstone_inverter_upgrade");
+        result.addAll(List.of("ejector_upgrade","advanced_ejector_upgrade","pulling_upgrade","advanced_pulling_upgrade"));
         if (name.equals(GENERATOR)) result.add("fluid_ejector_upgrade");
-        if (name.equals(REPLICATOR)) {
-            result.add("fluid_pulling_upgrade");
-            result.add("overclocker_upgrade");
-            result.add("energy_storage_upgrade");
-        }
+        if (name.equals(REPLICATOR)) result.add("fluid_pulling_upgrade");
         return List.copyOf(result);
+    }
+
+    /** The assembly bench owns MASK as a stencil. Only the replicator sends fractional EU here. */
+    public double displayedEnergy(int whole, int mask) {
+        if (!name.equals(REPLICATOR)) return whole;
+        double remainder = Float.intBitsToFloat(mask);
+        return remainder > 0 && remainder <= 1 ? whole + remainder : whole;
     }
 
     public static boolean enabled(String name, int event, int state, int mode, int patterns) {
@@ -115,7 +128,7 @@ public record MatterLayout(String name, int height, List<Cell> cells, List<Butto
             case REPLICATOR -> switch (event) {
                 case 0,1 -> mode == 0 && patterns > 0;
                 case 3 -> mode != 0;
-                case 4,5 -> patterns > 0;
+                case 4,5 -> patterns > 0 || mode == 1 || mode == 2;
                 default -> false;
             };
             default -> false;

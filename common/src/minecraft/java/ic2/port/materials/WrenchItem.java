@@ -9,6 +9,8 @@ import ic2.port.energy.EnergizedItem;
 import ic2.port.equipment.Controls;
 import ic2.port.equipment.Wearables;
 import ic2.port.equipment.WrenchGeometry;
+import ic2.port.logic.MachineHarvest;
+import ic2.port.config.ExperimentalConfig;
 import ic2.port.transport.TransportContent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -16,10 +18,14 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
@@ -27,7 +33,38 @@ import net.minecraft.world.phys.Vec3;
 
 /** The classic wrench uses the clicked face. The new wrench also needs the actual hit coordinates. */
 public final class WrenchItem extends Item {
+    // Right-click dismantling is scoped to the exact tile. Precision mining
+    // is identified separately from the player's loot context.
+    private record Removal(ServerPlayer player, BlockPos pos, BlockEntity entity, ItemStack wrench) {}
+    private static final ScopedValue<Removal> REMOVING = ScopedValue.newInstance();
+
+    public static ItemStack miningTool(ServerPlayer player, BlockPos pos, ItemStack mainHand) {
+        if (!REMOVING.isBound()) return mainHand;
+        var action = REMOVING.get();
+        return action.player == player && action.pos.equals(pos) ? action.wrench : mainHand;
+    }
+
+    static boolean removingPort(Player player, Vec3 origin) {
+        if (origin == null || !REMOVING.isBound()) return false;
+        var action = REMOVING.get();
+        return action.entity == null && action.player == player && action.pos.equals(BlockPos.containing(origin));
+    }
+
+    static boolean dismantling(BlockEntity entity) {
+        return entity != null && REMOVING.isBound() && REMOVING.get().entity == entity;
+    }
+
     WrenchItem(Properties properties) { super(properties.durability(120)); }
+
+    @Override public float getDestroySpeed(ItemStack stack, BlockState state) {
+        return isPrecision(stack) && targetable(state) ? 6 : super.getDestroySpeed(stack, state);
+    }
+
+    @Override public boolean mineBlock(ItemStack stack, Level level, BlockState state, BlockPos pos, LivingEntity miner) {
+        if (!isPrecision(stack) || state.getDestroySpeed(level, pos) == 0) return false;
+        if (!level.isClientSide()) stack.hurtAndBreak(1, miner, InteractionHand.MAIN_HAND);
+        return true;
+    }
 
     public static void registerTargeting() {
         InteractionEvent.USE_ITEM_ON_BLOCK.register((level, player, hand, stack, state, hit) -> {
@@ -74,15 +111,21 @@ public final class WrenchItem extends Item {
         return null;
     }
 
+    private static MachineHarvest.Facing rule(BlockState state) {
+        return MachineHarvest.facing(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+    }
+
     public static boolean targetable(BlockState state) {
-        return state.hasBlockEntity() && BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("ic2")
-                && (facing(state) != null || TransportContent.isPipe(state));
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("ic2")
+                && (rule(state) != null || TransportContent.isPipe(state) || state.getBlock() instanceof LuminatorBlock);
     }
 
     public static boolean accepts(BlockState state, Direction direction) {
         if (TransportContent.isPipe(state) || state.getBlock() instanceof LuminatorBlock) return true;
         var property = facing(state);
-        return property != null && property.getPossibleValues().contains(direction)
+        var allowed = rule(state);
+        return allowed != null && allowed.accepts(Side.valueOf(direction.name()))
+                && property != null && property.getPossibleValues().contains(direction)
                 && state.getValue(property) != direction;
     }
 
@@ -99,8 +142,8 @@ public final class WrenchItem extends Item {
         var property = facing(state);
         Direction target;
         if (precision) target = selected(pos, face, hit);
+        else if (property == null) target = face;
         else {
-            if (property == null) return false;
             var current = Side.valueOf(state.getValue(property).name());
             var legacy = WrenchGeometry.legacy(current, Side.valueOf(face.name()), Controls.alt(player), player.isShiftKeyDown());
             target = Direction.valueOf(legacy.name());
@@ -109,17 +152,29 @@ public final class WrenchItem extends Item {
         if (!accepts(state, target)) {
             // As in ItemToolWrench, removal is the fallback when rotation is impossible.
             // ItemToolWrenchNew only selects a facing and never dismantles the block.
-            if (precision || electric && EnergizedItem.charge(stack) < 1000
-                    || !(level.getBlockEntity(pos) instanceof DeviceEntity device)
-                    || !device.wrenchCanRemove(player)) return false;
+            if (precision || electric && EnergizedItem.charge(stack) < 1000) return false;
+            var entity = level.getBlockEntity(pos);
+            if (state.hasBlockEntity() && entity == null || REMOVING.isBound()) return false;
+            if (rule(state) == null || entity instanceof DeviceEntity device && !device.wrenchCanRemove(player)) return false;
             if (level.isClientSide()) return true;
-            if (!(player instanceof net.minecraft.server.level.ServerPlayer server)
-                    || !server.gameMode.destroyBlock(pos) || level.getBlockEntity(pos)==device) return false;
-            // Vanilla owns the container drops and survival loot. Creative skips the block loot.
-            if (player.isCreative()) Block.dropResources(state,level,pos,device,player,stack);
+            if (!(player instanceof ServerPlayer server)) return false;
+            boolean packedInCreative = TransportContent.isStorageBox(state)
+                    && entity instanceof net.minecraft.world.Container box && !box.isEmpty();
+            if (!ScopedValue.where(REMOVING, new Removal(server, pos.immutable(), entity, stack)).call(() -> {
+                if (!server.gameMode.destroyBlock(pos)) return false;
+                if (entity == null ? level.getBlockState(pos).is(state.getBlock()) : level.getBlockEntity(pos) == entity)
+                    return false;
+                // Filled boxes already drop in playerWillDestroy. Never issue a second copy.
+                if (player.isCreative() && !packedInCreative)
+                    Block.dropResources(state,level,pos,entity,player,stack);
+                return true;
+            })) return false;
+            if (ExperimentalConfig.flag("protection/wrenchLogging", true))
+                com.mojang.logging.LogUtils.getLogger().info("Player {} ({}) dismantled {} at {} in {}",
+                        player.getName().getString(), player.getUUID(), state, pos, level.dimension());
             if (electric) Wearables.useInstrument(stack, 1000, player);
             else stack.hurtAndBreak(10, player, hand);
-            AudioContent.play(level,pos,"Tools/wrench.ogg");
+            AudioContent.hand(player, "Tools/wrench.ogg");
             return true;
         }
         if (electric && EnergizedItem.charge(stack) < 100) return false;
@@ -132,7 +187,7 @@ public final class WrenchItem extends Item {
         if (!changed) return false;
         if (electric) Wearables.useInstrument(stack, 100, player);
         else if (!precision) stack.hurtAndBreak(1, player, hand);
-        AudioContent.play(level, pos, "Tools/wrench.ogg");
+        AudioContent.hand(player, "Tools/wrench.ogg");
         return true;
     }
 }

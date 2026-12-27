@@ -72,10 +72,27 @@ final class RemoteItem extends Item {
         return InteractionResult.SUCCESS;
     }
 
+    // In a LAN game the original physical client played this at the operator's position.
+    private static void click(ServerLevel level, Player operator) {
+        var server = level.getServer();
+        if (server.isDedicatedServer()) return;
+        var host = server.getSingleplayerProfile();
+        if (host == null) return;
+        var listener = server.getPlayerList().getPlayer(host.id());
+        if (listener == null) return;
+        try {
+            AudioContent.local(listener, operator.position(), "Tools/dynamiteomote.ogg");
+        } catch (RuntimeException error) {
+            // Losing the host's sound connection must not interfere with resolving charges.
+            System.getLogger("ic2.audio").log(System.Logger.Level.WARNING, "Could not play remote click", error);
+        }
+    }
+
     @Override public InteractionResult use(Level world, Player player, InteractionHand hand) {
         if (world instanceof ServerLevel level) {
             var stack = player.getItemInHand(hand);
             RemoteLinks links = links(stack, level);
+            click(level, player);
             links.resolve((position, token) -> {
                 var pos = BlockPos.of(position);
                 if (!level.isLoaded(pos) || !level.mayInteract(player, pos)) return false;
@@ -86,7 +103,6 @@ final class RemoteItem extends Item {
                 return DynamiteBlock.prime(level, pos, player);
             });
             store(stack, level, links);
-            AudioContent.play(level, player.blockPosition(), "Tools/dynamiteomote.ogg");
         }
         return InteractionResult.SUCCESS;
     }

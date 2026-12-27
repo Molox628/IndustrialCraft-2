@@ -41,10 +41,12 @@ final class VehiclesProbe {
     private static final BlockPos WALL = new BlockPos(9, 78, 6);
 
     private final StringBuilder report = new StringBuilder("frame\tx\ty\tz\tspeed\tyaw\teu\n");
+    private boolean primeBeforeClick;
     private final Map<Identifier, Integer> sounds = new HashMap<>();
     private final SoundEventListener listener = (instance, event, range, loaded) -> {
         var id = instance.getIdentifier();
         if (EXPECTED.contains(id)) {
+            if (id.equals(PRIME) && !sounds.containsKey(REMOTE)) primeBeforeClick = true;
             sounds.merge(id, 1, Integer::sum);
             System.out.println("IC2_VEHICLE_SOUND " + id + " loaded=" + loaded);
         }
@@ -121,6 +123,34 @@ final class VehiclesProbe {
         Files.writeString(Path.of("vehicles-observed.tsv"), report);
     }
 
+    private static void poses(Minecraft mc, AbstractBoat boat) throws ReflectiveOperationException {
+        var renderer=(net.minecraft.client.renderer.entity.AbstractBoatRenderer)
+                mc.getEntityRenderDispatcher().getRenderer(boat);
+        var radius=net.minecraft.client.renderer.entity.EntityRenderer.class.getDeclaredField("shadowRadius");
+        radius.setAccessible(true);
+        var vanilla=net.minecraft.world.entity.EntityTypes.OAK_BOAT.create(mc.level,
+                net.minecraft.world.entity.EntitySpawnReason.LOAD);
+        check(radius.getFloat(renderer)==.5f && radius.getFloat(mc.getEntityRenderDispatcher().getRenderer(vanilla))==.8f,
+                "boat shadow radius");
+        System.out.println("IC2_BOAT_SHADOW_PASS ic2=0.5 vanilla=0.8");
+        var field=renderer.getClass().getDeclaredField("boat");
+        field.setAccessible(true);
+        var model=(net.minecraft.client.model.object.boat.BoatModel)field.get(renderer);
+        var state=renderer.createRenderState();
+        renderer.extractRenderState(boat,state,.5f);
+        check(state.rowingTimeLeft==boat.getRowingTime(0,.5f)
+                && state.rowingTimeRight==boat.getRowingTime(1,.5f),"paddle phase interpolation");
+        state.rowingTimeLeft=.0036504567f;
+        state.rowingTimeRight=8006.5664f;
+        model.setupAnim(state);
+        var left=model.root().getChild("left_paddle");
+        var right=model.root().getChild("right_paddle");
+        check(left.xRot==-.65592915f && left.yRot==.65932393f && right.xRot==-1.0379829f && right.yRot==3.6982296f,
+                "paddles "+left.xRot+"/"+left.yRot+" and "+right.xRot+"/"+right.yRot);
+        model.resetPose();
+        System.out.println("IC2_PADDLE_POSES_PASS sampled=2 sides=2");
+    }
+
     boolean tick(Minecraft mc) throws Exception {
         try {
             if (focus == null) {
@@ -150,7 +180,7 @@ final class VehiclesProbe {
         }
     }
 
-    private boolean advance(Minecraft mc) {
+    private boolean advance(Minecraft mc) throws ReflectiveOperationException {
         var player = mc.player;
         var boat = player.getVehicle() instanceof AbstractBoat b ? b : null;
         int pause = 6;
@@ -195,6 +225,7 @@ final class VehiclesProbe {
                 check(slow > .55 && slow < 2.4, "unpowered travel " + slow);
                 check(boat.getRowingTime(0, 1) > .45F && boat.getRowingTime(0, 1) < 1.1F,
                         "stroke phase " + boat.getRowingTime(0, 1));
+                poses(mc,boat);
                 capture(mc, "paddles", boat);
                 release();
                 pause = 10;
@@ -318,8 +349,12 @@ final class VehiclesProbe {
             }
             case 24 -> {
                 if (find(mc, "dynamite_sticky") != null || !sounds.containsKey(BLAST)) return false;
+                check(!primeBeforeClick, "Dynamite primed before remote click");
                 check(sounds.getOrDefault(REMOTE, 0) == 1 && sounds.getOrDefault(PRIME, 0) == 2, "remote audio " + sounds);
-                commands(mc, "fill 4 78 2 12 82 8 air", "fill 4 77 2 12 77 9 obsidian",
+                // Do not let cobblestone from the two previous explosions refill
+                // the selected slot between a throw and its empty-hand assertion.
+                commands(mc, "kill @e[type=item,x=1,y=73,z=0,dx=14,dy=12,dz=14,nbt={Item:{id:\"minecraft:cobblestone\"}}]",
+                        "fill 4 78 2 12 82 8 air", "fill 4 77 2 12 77 9 obsidian",
                         "fill 5 78 4 11 82 4 obsidian", "tp @a 8.5 78 9.5 180 0", give("dynamite_sticky"));
             }
             case 25 -> {

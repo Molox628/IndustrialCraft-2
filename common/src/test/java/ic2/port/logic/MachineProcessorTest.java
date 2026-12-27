@@ -139,12 +139,55 @@ final class MachineProcessorTest {
         var m = new MachineProcessor(INDUCTION);
         m.restore(16,29,0,"",0);
         m.tick(slots,true,false);
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
         assertEquals(30,m.heat());
         slots.set(2,"minecraft:raw_gold",1);
         m.tick(slots,false,true);
         assertEquals(14,m.energy());
         assertEquals(0,m.progress());
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
         assertEquals(31,m.heat());
+    }
+
+    @ic2.port.assets.RequiresImport
+    @Test void inductionTransitionsRespectBothSlotsWithoutReplayingOnReload() {
+        var m = new MachineProcessor(INDUCTION);
+        m.restore(100,300,0,"",0);
+        slots.set(0,"minecraft:raw_gold",1);
+        assertTrue(m.tick(slots,false,false));
+        assertEquals(SmeltEvent.START,m.smeltEvent());
+        assertEquals(84,m.energy());
+        slots.set(2,"minecraft:raw_gold",2);
+        slots.set(0,AIR,0);
+        assertTrue(m.tick(slots,false,true));
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
+        assertEquals(68,m.energy());
+        m.restore(68,302,4000,"",0);
+        slots.set(0,"minecraft:raw_gold",1);
+        assertTrue(m.tick(slots,false,true));
+        assertEquals(SmeltEvent.START,m.smeltEvent());
+        assertEquals(52,m.energy());
+        assertEquals(1,slots.count(1));
+        assertEquals(1,slots.count(3));
+        assertEquals(1,slots.count(2));
+        m.restore(52,303,m.progress(),"",0);
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
+        assertTrue(m.tick(slots,false,true));
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
+        assertEquals(36,m.energy());
+        m.restore(36,304,4000,"",0);
+        m.tick(slots,true,true);
+        assertEquals(SmeltEvent.STOP,m.smeltEvent());
+        assertEquals(35,m.energy());
+        assertEquals(2,slots.count(3));
+        m.tick(slots,true,true);
+        assertEquals(SmeltEvent.NONE,m.smeltEvent());
+        slots.set(0,"minecraft:raw_gold",1);
+        m.restore(15,305,10,"",0);
+        assertFalse(m.tick(slots,false,true));
+        assertEquals(SmeltEvent.STOP,m.smeltEvent());
+        assertEquals(14,m.energy());
+        assertEquals(10,m.progress());
     }
 
     static List<Recipes.Recipe> solids() { return Recipes.all().stream().filter(MachineProcessor::solid).toList(); }

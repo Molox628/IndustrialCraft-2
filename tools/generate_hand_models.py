@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restore Forge's explicit left-hand transforms after all subsystem resource generators."""
+"""Restore the Forge left-hand transforms and the GUI face of fluid items."""
 import argparse
 import csv
 import json
@@ -15,11 +15,16 @@ PREFIX = "assets/ic2/"
 # 26.4 mirrors translation X, rotation Y and rotation Z on the left, so pre-invert just these axes.
 BLOCK = {"rotation": [75, -45, 0], "translation": [0, 2.5, 0], "scale": [.375] * 3}
 FLUID = {"rotation": [0, 90, -25], "translation": [-1.13, 3.2, 1.13], "scale": [.68] * 3}
+# Forge's flat fluid face used inverted V. Turning the generated item over keeps
+# its U axis and winding intact. A negative scale would cull the visible face.
+FLUID_GUI = {"rotation": [180, 0, 0]}
 
 
 def model_names(item):
     if item["type"] == "minecraft:select":
         for case in item["cases"]:
+            if item.get("property") == "minecraft:display_context" and case["when"] == "gui":
+                continue
             yield from model_names(case["model"])
         yield from model_names(item["fallback"])
     elif item["type"] == "minecraft:model" and item["model"].startswith("ic2:"):
@@ -70,11 +75,14 @@ def update(read, write=None):
     for path, (view, expected) in assignments(read).items():
         model = read(path)
         display = model.setdefault("display", {})
-        if display.get(view) != expected:
-            display[view] = expected
+        poses = {view: expected}
+        if expected == FLUID:
+            poses["gui"] = FLUID_GUI
+        if any(display.get(key) != pose for key, pose in poses.items()):
+            display.update(poses)
             changed.append((path, model))
     if changed and write is None:
-        raise SystemExit(f"Wrong left-hand pose in {len(changed)} models including {changed[0][0]}")
+        raise SystemExit(f"Wrong hand or GUI pose in {len(changed)} models including {changed[0][0]}")
     for path, model in changed:
         write(path, model)
     return len(changed)

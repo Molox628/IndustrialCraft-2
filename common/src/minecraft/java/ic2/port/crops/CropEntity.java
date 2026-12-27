@@ -3,6 +3,7 @@ package ic2.port.crops;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 import ic2.port.energy.EnergizedItem;
 import ic2.port.logic.FluidContainers;
 import ic2.port.logic.MachineCanner;
@@ -59,7 +60,7 @@ final class CropEntity extends BlockEntity {
         // Legacy NBT does not include the blockstate used for rendering in 26.4.
         // Wait until the chunk is live before notifying clients and redstone neighbours.
         if (refreshFrame) sync();
-        if ((level.getGameTime() + worldPosition.hashCode()) % Plot.INTERVAL != 0) return;
+        if (!plot.growthDue(ThreadLocalRandom.current())) return;
         var env = terrain();
         var random = random();
         var neighbours = new ArrayList<Plot>(4);

@@ -13,6 +13,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class DynamiteContent {
@@ -39,7 +40,8 @@ public final class DynamiteContent {
         var blockEntities = DeferredRegister.create("ic2", Registries.BLOCK_ENTITY_TYPE);
         var items = DeferredRegister.create("ic2", Registries.ITEM);
         var entities = DeferredRegister.create("ic2", Registries.ENTITY_TYPE);
-        block = blocks.register("dynamite", () -> new DynamiteBlock(BlockBehaviour.Properties.of()
+        block = blocks.register("dynamite", () -> new DynamiteBlock(BlockBehaviour.Properties.of().ignitedByLava()
+                .mapColor(MapColor.FIRE)
                 .setId(ResourceKey.create(Registries.BLOCK, id("dynamite"))).noCollision().noOcclusion()
                 .instabreak().sound(BlockSoundSets.GRASS).randomTicks().pushReaction(PushReaction.POPPED)));
         links = blockEntities.register("dynamite", () -> new BlockEntityType<>(DynamiteBlock.Link::new, Set.of(block.get())));

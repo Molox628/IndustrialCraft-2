@@ -1,5 +1,6 @@
 package ic2.port;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.platform.Platform;
 import dev.architectury.registry.fuel.FuelRegistry;
@@ -19,6 +20,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class IndustrialContent {
@@ -38,12 +40,13 @@ public final class IndustrialContent {
         var machineBlocks = new ArrayList<RegistrySupplier<MachineBlock>>();
         for (String name : Machine.ids()) {
             var block = blocks.register(name, () -> MachineBlock.create(name, BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
                     .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                     .strength(name.equals("iron_furnace") ? 5 : 2,10).pushReaction(PushReaction.IMMOVEABLE)));
             machineBlocks.add(block);
             items.register(name, () -> name.equals("batbox")
-                    ? ic2.port.energy.PowerItem.batBox(block.get(), properties(name).useBlockDescriptionPrefix())
-                    : new BlockItem(block.get(), properties(name).useBlockDescriptionPrefix()));
+                    ? ic2.port.energy.PowerItem.batBox(block.get(), properties(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name)))
+                    : new BlockItem(block.get(), properties(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         }
         var emptyCell = items.register("fluid_cell", () -> new Item(properties("fluid_cell")));
         for (String name : Machine.items()) {

@@ -1,5 +1,9 @@
 package ic2.port.steam;
 
+import ic2.port.materials.IndustrialMachineBlock;
+import java.util.List;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -59,6 +63,10 @@ class SteamBlock extends Block implements EntityBlock {
         if (level.isClientSide()) return null;
         return (world, pos, block, entity) -> { if (entity instanceof SteamEntity steam) steam.tick(); };
     }
+    @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
+        return IndustrialMachineBlock.salvage(state, context, super.getDrops(state, context));
+    }
+
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                          BlockHitResult hit) {
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof SteamEntity steam) {

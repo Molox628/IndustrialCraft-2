@@ -63,21 +63,43 @@ final class MatterLayoutTest {
             assertEquals(mode==0,enabled(REPLICATOR,1,0,mode,2));
             assertEquals(mode!=0,enabled(REPLICATOR,3,0,mode,2));
             assertFalse(enabled(REPLICATOR,2,0,mode,2));
-            assertFalse(enabled(REPLICATOR,4,0,mode,0));
+            assertEquals(mode!=0,enabled(REPLICATOR,4,0,mode,0));
+            assertEquals(mode!=0,enabled(REPLICATOR,5,0,mode,0));
             assertTrue(enabled(REPLICATOR,5,0,mode,2));
         }
         assertTrue(enabled(STORAGE,3,0,0,0));
         assertFalse(enabled(STORAGE,2,0,0,0));
     }
 
+    @Test void diskArrowsNeverOverlapAndReplicatorIncludesItsLastPixel() {
+        var storage = of(STORAGE);
+        assertEquals(List.of(3), storage.buttons().stream().filter(b -> b.y() == 37
+                && b.x() <= 26 && 26 < b.x()+storage.hitWidth(b)).map(Button::event).toList());
+        var machine = of(REPLICATOR);
+        var single = machine.buttons().stream().filter(b -> b.event()==4).findFirst().orElseThrow();
+        assertEquals(108, single.x()+machine.hitWidth(single)-1);
+    }
+
     @Test void upgradeFamiliesAndLegacyBatteryWithdrawal() {
         assertTrue(upgrades(STORAGE).isEmpty());
         assertTrue(upgrades(SCANNER).isEmpty());
-        assertTrue(upgrades(REPLICATOR).contains("fluid_pulling_upgrade"));
+        assertEquals(List.of("overclocker_upgrade","transformer_upgrade","energy_storage_upgrade",
+                "redstone_inverter_upgrade","ejector_upgrade","advanced_ejector_upgrade","pulling_upgrade",
+                "advanced_pulling_upgrade","fluid_pulling_upgrade"), upgrades(REPLICATOR));
         assertTrue(upgrades(GENERATOR).contains("fluid_ejector_upgrade"));
         assertFalse(upgrades(BENCH).contains("overclocker_upgrade"));
         assertEquals(7,of(GENERATOR).cells().size());
         var old = of(RECOVERY).cells().stream().filter(c -> c.slot()==3).findFirst().orElseThrow();
         assertFalse(old.writable());
+    }
+
+    @Test void onlyReplicatorDecodesTheFractionalEnergyWord() {
+        var replicator = of(REPLICATOR);
+        assertEquals(0.8, replicator.displayedEnergy(0, Float.floatToIntBits(0.8f)), 1.0e-7);
+        assertEquals(711052.8, replicator.displayedEnergy(711052, Float.floatToIntBits(0.8f)), 1.0e-7);
+        assertEquals(819, replicator.displayedEnergy(819, 0));
+        assertEquals(819, replicator.displayedEnergy(819, Float.floatToIntBits(Float.NaN)));
+        assertEquals(0, of(BENCH).displayedEnergy(0, 511));
+        assertEquals(256, of(SCANNER).displayedEnergy(256, Float.floatToIntBits(0.8f)));
     }
 }

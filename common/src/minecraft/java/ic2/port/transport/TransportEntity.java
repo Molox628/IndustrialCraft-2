@@ -50,6 +50,8 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
     private final boolean pipe, buffer, storage;
     private BlockPos target;
     private int cooldown;
+    private static final int TARGET_CHECK_INTERVAL = 1024;
+    private int targetCheckTicks;
     private boolean leftNext = true;
     // An absent mask is the original all-open behaviour. Rendered arms alone are not authoritative.
     private int blockedFaces;
@@ -67,6 +69,8 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
         super(TransportContent.type.get(),pos,state, state.getBlock() instanceof Storage s ?
                 Math.ceilDiv(TransportContent.SIZES.getOrDefault(s.name,9),9) : 1);
         name = state.getBlock() instanceof Storage s ? s.name : "pipe";
+        if (name.equals("teleporter"))
+            targetCheckTicks = java.util.concurrent.ThreadLocalRandom.current().nextInt(TARGET_CHECK_INTERVAL);
         pipe = state.getBlock() instanceof Pipe;
         refreshPipe = pipe;
         storage = name.endsWith("_storage_box");
@@ -80,9 +84,20 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
         return super.getContainerSize();
     }
 
+    @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        // The box drop owns these slots. Vanilla would also scatter (and clear) them here.
+        if (!storage) super.preRemoveSideEffects(pos,state);
+    }
+
     static boolean accepts(String name, int slot, ItemStack item) {
         if (slot < 0 || item.isEmpty()) return false;
-        if (name.endsWith("_storage_box")) return slot < TransportContent.SIZES.getOrDefault(name,0);
+        if (name.endsWith("_storage_box")) {
+            if (slot >= TransportContent.SIZES.getOrDefault(name,0)) return false;
+            // Legacy boxes accepted empty boxes. Avoid recursive inventories on both insertion paths.
+            if (item.getItem() instanceof TransportContent.StorageBoxItem)
+                return !item.has(DataComponents.CONTAINER);
+            return item.getItem().canFitInsideContainerItems();
+        }
         if (name.equals("item_buffer")) return slot < 48 || slot < 50 && item.getItem() instanceof UpgradeItem m
                 && !m.fluid && !m.pull;
         if (name.equals("item_buffer_2")) return slot < TransportLayout.SMALL_STOCK ||
@@ -92,7 +107,7 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
         return (slot == 0 || slot == 2) && FluidSlots.accepts(item,slot == 2,"");
     }
     @Override public boolean canPlaceItem(int slot, ItemStack item) {
-        return accepts(name,slot,item);
+        return !isRemoved() && accepts(name,slot,item);
     }
 
     @Override public int[] getSlotsForFace(Direction side) {
@@ -109,6 +124,7 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
     }
 
     @Override public boolean canTakeItemThroughFace(int slot, ItemStack stack, Direction side) {
+        if (isRemoved()) return false;
         if (name.equals("item_buffer")) {
             if (slot < 0 || slot >= 48) return false;
             boolean horizontal = side.getAxis().isHorizontal();
@@ -252,7 +268,7 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
             setChanged();
             Block.popResource(level,worldPosition,cover);
             tool.hurtAndBreak(1,player,hand);
-            AudioContent.play(level,worldPosition,"Tools/Crowbar.ogg");
+            AudioContent.hand(player, "Tools/Crowbar.ogg");
             player.sendOverlayMessage(Component.translatableWithFallback("message.ic2.attachment_removed","Attachment removed"));
         } else {
             if (!getItem(slot).isEmpty()) return false;
@@ -303,6 +319,7 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
     }
 
     void link(ItemStack item,Player player) {
+        if (level.isClientSide() || player.isSpectator() || !level.mayInteract(player,worldPosition)) return;
         var data = item.getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY).copyTag();
         var origin = data.getLong("ic2Target").map(BlockPos::of).orElse(null);
         if (origin==null || !level.dimension().identifier().toString().equals(data.getStringOr("ic2Dimension",""))) {
@@ -310,13 +327,21 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
                 tag.putLong("ic2Target",worldPosition.asLong());
                 tag.putString("ic2Dimension",level.dimension().identifier().toString());
             });
-            player.sendOverlayMessage(Component.literal(worldPosition.toShortString()));
-        } else if (!origin.equals(worldPosition) && level.isLoaded(origin) && level.mayInteract(player,origin)
-                && level.getBlockEntity(origin) instanceof TransportEntity other && other.name.equals("teleporter")) {
+            player.sendSystemMessage(Component.literal("Frequency Transmitter linked to Teleporter."));
+        } else if (origin.equals(worldPosition)) {
+            player.sendSystemMessage(Component.literal("Can't link Teleporter to itself."));
+        } else if (origin.equals(target)) {
+            // A -> B can still exist after B was linked to C. Do not overwrite B -> C.
+            player.sendSystemMessage(Component.literal("Teleportation link unchanged."));
+        } else if (!level.isLoaded(origin) || !level.mayInteract(player,origin)) {
+            player.sendSystemMessage(Component.translatable("gui.ic2.invalid_link"));
+        } else if (level.getBlockEntity(origin) instanceof TransportEntity other && other.name.equals("teleporter")) {
             target=origin; other.target=worldPosition;
             setChanged(); other.setChanged();
-            player.sendOverlayMessage(Component.translatable("gui.ic2.linked"));
-        } else player.sendOverlayMessage(Component.translatable("gui.ic2.invalid_link"));
+            player.sendSystemMessage(Component.literal("Teleportation link established."));
+        } else {
+            TransportContent.clearTarget(item);
+        }
     }
     private static int stackWeight(ItemStack stack) {
         return stack.isEmpty()?0:100*stack.getCount()/stack.getMaxStackSize();
@@ -351,16 +376,28 @@ final class TransportEntity extends IndustrialInventory implements FluidPort, Na
     private void teleport(BlockState state) {
         boolean active=target!=null && EnergyNetwork.signal(level,worldPosition);
         if (active!=state.getValue(LIT)) level.setBlock(worldPosition,state.setValue(LIT,active),Block.UPDATE_CLIENTS);
-        if (cooldown>0) {
+        boolean cooling = cooldown>0;
+        if (cooling) {
             AudioContent.cooling(level, worldPosition, state, --cooldown);
+            setChanged();
+        }
+        if (!active) return;
+        Entity nearest = null;
+        if (!cooling) {
+            var range=new AABB(worldPosition).inflate(1,0,1).expandTowards(0,2,0);
+            nearest=level.getEntities((Entity)null,range,e->e.isAlive() && !e.isPassenger() && !e.isSpectator())
+                    .stream().min(Comparator.comparingDouble(e->e.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(worldPosition)))).orElse(null);
+        }
+        if (nearest==null && ++targetCheckTicks % TARGET_CHECK_INTERVAL != 0) return;
+        // A missing receiver invalidates the link. An unloaded chunk provides no evidence.
+        if (!level.isLoaded(target)) return;
+        if (!(level.getBlockEntity(target) instanceof TransportEntity destination)
+                || !destination.name.equals("teleporter") || destination==this) {
+            target = null;
+            level.setBlock(worldPosition,state.setValue(LIT,false),Block.UPDATE_CLIENTS);
             setChanged();
             return;
         }
-        if (!active || !level.isLoaded(target) || !(level.getBlockEntity(target) instanceof TransportEntity destination)
-                || !destination.name.equals("teleporter") || destination==this) return;
-        var range=new AABB(worldPosition).inflate(1,0,1).expandTowards(0,2,0);
-        var nearest=level.getEntities((Entity)null,range,e->e.isAlive() && !e.isPassenger() && !e.isSpectator())
-                .stream().min(Comparator.comparingDouble(e->e.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(worldPosition)))).orElse(null);
         if (nearest==null) return;
         var stores=new ArrayList<TeleporterStorage>();
         for (var direction:Direction.values()) {

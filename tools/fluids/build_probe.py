@@ -35,13 +35,24 @@ def install(home, target, java):
                    and not p.name.endswith(("-fatjar.jar", "-server.jar", "-client.jar"))]
             platform = "Neo"
         classes = work / "classes"
-        subprocess.run([javac, "-proc:none", "-cp", os.pathsep.join(map(str, cp)), "-d", classes,
-                        SOURCE / "Probe.java", SOURCE / "CargoIntegrityProbe.java", SOURCE / "AnalyzerIntegrity.java", SOURCE / "CargoStorage.java", SOURCE / "CurrentProbe.java", SOURCE / "EffectsProbe.java", SOURCE / "RecipePolicyProbe.java", SOURCE / "ProductionProbe.java", SOURCE / "ReactorTrace.java", SOURCE / "ExplosionProbe.java", SOURCE / "EnergyProbe.java", SOURCE / "BlastFixtures.java", SOURCE / "HandheldProbe.java", SOURCE / "MiningProbe.java", SOURCE / "ConstructionProbe.java", SOURCE / "CropProbe.java", SOURCE / "GeneratorProbe.java",
-                        SOURCE / "EquipmentCombatProbe.java", SOURCE / "CellSlotProbe.java", SOURCE / "AdvancedProbe.java", SOURCE / "PartProbe.java", SOURCE / "LaserProbe.java", SOURCE / "VehiclesProbe.java", SOURCE / "AutomationProbe.java", SOURCE / "WiringProbe.java", SOURCE / "TankProbe.java", SOURCE / "ReactorLinkProbe.java", SOURCE / "DrillProbe.java", SOURCE / "TerrainProbe.java", SOURCE / "CellUseProbe.java",
+        checks = [SOURCE / "NeoSaplingProbe.java", SOURCE / "NeoTapProbe.java"] if target == "neoforge" else []
+        subprocess.run([javac, "-proc:none", "-cp", os.pathsep.join(map(str, cp)), "-d", classes, *checks,
+                        SOURCE / "Probe.java", SOURCE / "CargoIntegrityProbe.java", SOURCE / "AnalyzerIntegrity.java", SOURCE / "CargoStorage.java", SOURCE / "CurrentProbe.java", SOURCE / "EffectsProbe.java", SOURCE / "RecipePolicyProbe.java", SOURCE / "ProductionProbe.java", SOURCE / "ReactorTrace.java", SOURCE / "ExplosionProbe.java", SOURCE / "EnergyProbe.java", SOURCE / "BlastFixtures.java", SOURCE / "HandheldProbe.java", SOURCE / "MiningProbe.java", SOURCE / "ConstructionProbe.java", SOURCE / "RubberProbe.java", SOURCE / "FireProbe.java", SOURCE / "CropProbe.java", SOURCE / "GeneratorProbe.java",
+                        SOURCE / "EquipmentCombatProbe.java", SOURCE / "CellSlotProbe.java", SOURCE / "AdvancedProbe.java", SOURCE / "PartProbe.java", SOURCE / "LaserProbe.java", SOURCE / "LaserFireMixin.java", SOURCE / "LaserFireRoll.java", SOURCE / "VehiclesProbe.java", SOURCE / "RowingProbe.java", SOURCE / "AutomationProbe.java", SOURCE / "WiringProbe.java", SOURCE / "TankProbe.java", SOURCE / "ReactorLinkProbe.java", SOURCE / "DrillProbe.java", SOURCE / "TerrainProbe.java", SOURCE / "CellUseProbe.java",
                         SOURCE / f"{platform}Probe.java", SOURCE / f"{platform}ItemsProbe.java", SOURCE / f"{platform}WaterProbe.java", SOURCE / f"{platform}TanksProbe.java"], check=True)
         with ZipFile(home / "mods/ic2-cell-probe.jar", "w", compression=ZIP_DEFLATED) as jar:
+            jar.writestr("ic2test.laser.mixins.json", json.dumps({
+                "required": True, "minVersion":"0.8", "package":"ic2test.cells.mixin",
+                "compatibilityLevel":"JAVA_25", "mixins":["LaserFireMixin"]
+            }))
+            jar.writestr("data/ic2_cell_probe/recipe/laser_test_glass.json",json.dumps({
+                "type":"minecraft:smelting","category":"blocks","ingredient":"minecraft:white_wool",
+                "result":{"id":"minecraft:glass"},"experience":0,"cookingtime":200
+            }))
             for name in ("currents-input.tsv", "currents.tsv", "currents.contacts.tsv"):
                 jar.write(SOURCE.parent / "legacy" / name, "ic2test/cells/" + name)
+            jar.write(SOURCE.parent / "legacy/retained.tsv", "ic2test/cells/retained.tsv")
+            jar.write(SOURCE.parent / "legacy/harvest.tsv", "ic2test/cells/harvest.tsv")
             jar.write(SOURCE.parent / "legacy/armor.tsv", "ic2test/cells/armor.tsv")
             jar.write(SOURCE.parent / "legacy/wearables.tsv", "ic2test/cells/wearables.tsv")
             jar.write(SOURCE.parent / "legacy/life-support.tsv", "ic2test/cells/life-support.tsv")
@@ -61,6 +72,7 @@ def install(home, target, java):
             if target == "fabric":
                 jar.writestr("fabric.mod.json", json.dumps({
                     "schemaVersion": 1, "id": "ic2_cell_probe", "version": "1.0.0", "environment": "server",
+                    "mixins": ["ic2test.laser.mixins.json"],
                     "entrypoints": {"main": ["ic2test.cells.FabricProbe"]}, "depends": {"ic2": "*", "architectury": "*"}
                 }))
             else:
@@ -71,6 +83,8 @@ license="All Rights Reserved"
 modId="ic2_cell_probe"
 version="1.0.0"
 displayName="IC2 native cell test"
+[[mixins]]
+config="ic2test.laser.mixins.json"
 [[dependencies.ic2_cell_probe]]
 modId="ic2"
 type="required"
@@ -85,9 +99,22 @@ def building(game):
     if "IC2_BUILDING_PASS" not in result:
         raise RuntimeError("Construction probe failed\n"+result)
     print("PASS lamp, sprayer, orientations, single growth, resin and protected tapping",flush=True)
+    result = game.batch("ic2_check_rubber")
+    if "IC2_RUBBER_PASS" not in result:
+        raise RuntimeError("Rubber probe failed\n"+result)
+    print("PASS rubber shape, soil, piston reactions, map colors, resin, leaves, bonemeal", flush=True)
+
+
+def storage(game):
+    result = game.batch("ic2_check_storage_boxes")
+    if "IC2_STORAGE_BOXES_PASS" not in result:
+        raise RuntimeError("Storage removal test failed\n" + result)
+    print("PASS five packed storage boxes, stale access, pattern storage and disk, machine drops, "
+          "three wrenches, power storage EU and socket conservation", flush=True)
 
 
 def verify(game):
+    storage(game)
     result = game.batch("ic2_supplement_cargo")
     if "IC2_CARGO_PASS" not in result:
         raise RuntimeError("Supplemental cargo test failed\n" + result)
@@ -110,7 +137,7 @@ def verify(game):
     print("PASS player cells at sided native tanks, 20 fluids and add-on sample, component patches, partial fills and drains, serialization, rollback, locks, reach, duplicate clicks and full inventory", flush=True)
     print("PASS luminator geometry, light levels, manual battery, wrench, mob ignition, sprayer, scaffold, cable coating, log axes, sapling growth and treetaps", flush=True)
     print("PASS cable insulation, separate casing colour and collision, obscurator, pump covers, crowbar, one-way valves and drops", flush=True)
-    print("PASS 30 machine effect packets, reactor chambers, induction standby, teleporter cooldown, Tesla dust and light levels", flush=True)
+    print("PASS 32 machine effect packets and 1 nearby amplifier refresh, reactor chambers, induction standby, teleporter cooldown, Tesla dust and light levels", flush=True)
     handheld_test.verify(game)
     fluids_test.check_dispensers(game, native=True)
     mining_test.check_native_pump(game)

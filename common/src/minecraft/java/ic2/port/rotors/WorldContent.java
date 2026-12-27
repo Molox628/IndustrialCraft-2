@@ -13,10 +13,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
+import ic2.port.materials.IndustrialMachineBlock;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class WorldContent {
@@ -31,10 +33,11 @@ public final class WorldContent {
     }
     private static Supplier<Block> block(String name) {
         var block = BLOCKS.<Block>register(name, () -> new WorldBlock(BlockBehaviour.Properties.of()
+                .mapColor(MapColor.METAL)
                 .setId(ResourceKey.create(Registries.BLOCK, id(name))).strength(2,name.equals("barrel") ? 6 : 10).pushReaction(PushReaction.IMMOVEABLE)));
         ITEMS.register(name, () -> name.equals("barrel")
                 ? new BarrelItem(block.get(),properties(name).stacksTo(1).useBlockDescriptionPrefix())
-                : new BlockItem(block.get(),properties(name).useBlockDescriptionPrefix()));
+                : new BlockItem(block.get(),properties(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         return block;
     }
     public static void register() {

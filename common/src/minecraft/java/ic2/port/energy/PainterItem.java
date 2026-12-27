@@ -115,7 +115,7 @@ final class PainterItem extends Item {
     }
 
     private void finish(Level level, BlockPos pos, Player player, InteractionHand hand) {
-        ic2.port.audio.AudioContent.play(level, pos, "Tools/Painter.ogg");
+        ic2.port.audio.AudioContent.hand(player, "Tools/Painter.ogg");
         if (player.hasInfiniteMaterials()) return;
         ItemStack stack = player.getItemInHand(hand);
         int damage = Paint.afterUse(stack.getDamageValue(), refill(stack), () -> consumeDye(player));

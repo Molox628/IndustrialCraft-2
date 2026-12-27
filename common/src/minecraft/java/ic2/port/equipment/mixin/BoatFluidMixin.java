@@ -10,10 +10,11 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
@@ -39,9 +40,16 @@ abstract class BoatFluidMixin {
                 ? Fluids.WATER.builtInRegistryHolder() : fluid;
     }
 
-    // Animate and interpolate the legacy 0.04-radian stroke. Trigger the splash once per stroke.
-    @ModifyConstant(method = {"tick", "getRowingTime"}, constant = @Constant(floatValue = .3926991F))
-    private float ic2$stroke(float vanilla) {
-        return (Object)this instanceof IndustrialBoat ? IndustrialBoat.STROKE : vanilla;
+    // Limit this to the paddle loop. The two steering packet queries above it must see the real inputs.
+    @WrapOperation(method = "tick", require = 1, allow = 1,
+            slice = @Slice(from = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/entity/vehicle/boat/AbstractBoat;tickBubbleColumn()V")),
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/entity/vehicle/boat/AbstractBoat;getPaddleState(I)Z"))
+    private boolean ic2$paddle(AbstractBoat hull, int side, Operation<Boolean> original) {
+        boolean moving = original.call(hull, side);
+        if (!(hull instanceof IndustrialBoat boat)) return moving;
+        boat.row(side, moving);
+        return false; // Skip the separate vanilla splash and its .3926991 radian advance.
     }
 }

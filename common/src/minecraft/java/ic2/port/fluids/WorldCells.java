@@ -10,6 +10,7 @@ import ic2.port.transport.TransportContent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket.RandomizationType;
 import java.util.function.Predicate;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -173,8 +174,6 @@ public final class WorldCells {
             if (filled.isEmpty() || !ready.test(filled)) return ItemStack.EMPTY;
             if (level.isClientSide()) return filled;
             if (!level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())) return ItemStack.EMPTY;
-            level.playSound(null, pos, fluid == Fluids.LAVA ? SoundEvents.BUCKET_FILL_LAVA : SoundEvents.BUCKET_FILL,
-                    SoundSource.BLOCKS, 1, 1);
             level.gameEvent(null, GameEvent.FLUID_PICKUP, pos);
             return filled;
         }
@@ -194,20 +193,25 @@ public final class WorldCells {
         // The old hot liquids used Material.WATER too. Steam and weightless gases did not.
         if ((fluid == Fluids.WATER || FluidContent.waterMaterial(fluid))
                 && level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES, pos)) {
-            level.playSound(null, pos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, .5f, 2.6f);
-            if (level instanceof ServerLevel server)
-                server.sendParticles(ParticleTypes.LARGE_SMOKE, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5,
-                        8, .3, .3, .3, 0);
+            evaporate(level, pos);
             return true;
         }
         var old = level.getBlockState(pos);
         var source = fluid.defaultFluidState().createLegacyBlock();
         if (!level.setBlockAndUpdate(pos, source)) return false;
         if (!old.isAir()) Block.dropResources(old, level, pos);
-        level.playSound(null, pos, fluid == Fluids.LAVA ? SoundEvents.BUCKET_EMPTY_LAVA : SoundEvents.BUCKET_EMPTY,
-                SoundSource.BLOCKS, 1, 1);
         level.gameEvent(null, GameEvent.FLUID_PLACE, pos);
         return true;
+    }
+
+    private static void evaporate(Level level, BlockPos pos) {
+        var random = level.getRandom();
+        level.playSound(null, pos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, .5f,
+                2.6f + (random.nextFloat() - random.nextFloat()) * .8f);
+        // ALTERNATIVE draws three uniform offsets from the corner of the block on each client.
+        if (level instanceof ServerLevel server)
+            server.sendParticles(ParticleTypes.LARGE_SMOKE, pos.getX(), pos.getY(), pos.getZ(),
+                    8, 1, 1, 1, 0, RandomizationType.ALTERNATIVE);
     }
 
     private WorldCells() {}

@@ -36,7 +36,7 @@ final class Foam extends Block {
     private final boolean reinforced;
 
     Foam(Properties properties, boolean reinforced) {
-        super(properties.noCollision().noOcclusion().randomTicks().strength(0.01f, 6).sound(BlockSoundSets.WOOL));
+        super(properties.ignitedByLava().noCollision().noOcclusion().randomTicks().strength(0.01f, 6).sound(BlockSoundSets.WOOL));
         this.reinforced = reinforced;
     }
 

@@ -36,7 +36,7 @@ public final class MachineImport {
         try {
             MachineImport importer = new MachineImport(jar);
             return Map.of("ic2/machine-recipes.tsv", importer.machines(),
-                    "ic2/legacy-assembly.tsv", importer.assembly(),
+                    "ic2/legacy-assembly.tsv", importer.assembly(false),
                     "ic2/uu-scan.tsv", importer.scan(),
                     "ic2/scrapbox.tsv", importer.drops());
         } catch (IllegalArgumentException | IndexOutOfBoundsException ex) {
@@ -86,16 +86,20 @@ public final class MachineImport {
         }
     }
 
-    private byte[] assembly() throws IOException {
+    private byte[] assembly(boolean local) throws IOException {
+        var patterns = new java.util.HashSet<String>();
         var data = new StringBuilder();
         for (String line : config("uu_recipes")) {
             var m = ASSEMBLY.matcher(line);
             if (!m.matches()) throw new IOException("Bad assembly pattern");
             var output = Stack.parse(m.group(2));
+            if (!patterns.add(m.group(1)) || !m.group(1).contains("U") || output.count < 1 || output.count > 64
+                    || !id(output.key).matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
+                throw new IOException("Invalid assembly recipe " + line);
             data.append(m.group(1).replace("|", "").replace(' ', '.')).append('\t')
                     .append(id(output.key)).append('\t').append(output.count).append('\n');
         }
-        return table(data, 41, "assembly");
+        return local ? data.toString().getBytes(UTF_8) : table(data, 41, "assembly");
     }
 
     private byte[] scan() throws IOException {
@@ -112,33 +116,74 @@ public final class MachineImport {
         return data.toString().getBytes(UTF_8);
     }
 
-    private byte[] machines() throws IOException {
-        for (String name : List.of("blast_furnace", "block_cutter", "block_cutter_late", "thermal_centrifuge",
+    private static final List<String> MACHINES = List.of("blast_furnace", "block_cutter", "block_cutter_late", "thermal_centrifuge",
                 "compressor", "furnace", "extractor", "macerator", "metal_former_cutting",
-                "metal_former_extruding", "metal_former_rolling", "ore_washer")) {
-            String machine = switch (name) {
-                case "block_cutter_late" -> "block_cutter";
-                case "thermal_centrifuge" -> "centrifuge";
-                case "furnace" -> "electric_furnace";
-                case "ore_washer" -> "ore_washing_plant";
-                default -> name;
+                "metal_former_extruding", "metal_former_rolling", "ore_washer");
+    static final List<String> CONFIGS = java.util.stream.Stream.concat(MACHINES.stream(),
+            java.util.stream.Stream.of("shaped_recipes","shapeless_recipes","uu_recipes")).toList();
+
+    private void read(String name, boolean local) throws IOException {
+        String machine = switch (name) {
+            case "block_cutter_late" -> "block_cutter";
+            case "thermal_centrifuge" -> "centrifuge";
+            case "furnace" -> "electric_furnace";
+            case "ore_washer" -> "ore_washing_plant";
+            default -> name;
+        };
+        for (String line : config(name)) {
+            String[] parts = line.split("\\s*=\\s*", 2);
+            if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank())
+                throw new IOException("Invalid " + name + " recipe " + line);
+            String[] input = parts[0].split("\\s+");
+            if (local && input.length > 1 && !parts[0].equals("ic2:fluid_cell @exact"))
+                throw new IOException("Unsupported machine input " + parts[0]);
+            Stack source = Stack.parse(input[0]);
+            List<String> outputs = new ArrayList<>();
+            String required = switch (machine) {
+                case "block_cutter" -> "@hardness:";
+                case "centrifuge" -> "@heat:";
+                case "blast_furnace", "ore_washing_plant" -> "@fluid:";
+                default -> "";
             };
-            for (String line : config(name)) {
-                String[] parts = line.split(" = ", 2);
-                Stack source = Stack.parse(parts[0].split(" ")[0]);
-                List<String> outputs = new ArrayList<>();
-                int requirement = 0;
-                for (String token : parts[1].split("\\s+")) {
-                    var limit = LIMIT.matcher(token);
-                    if (limit.matches()) requirement = Integer.parseInt(limit.group(1));
-                    else if (!token.startsWith("@")) {
-                        Stack out = Stack.parse(token);
-                        outputs.add(id(out.key) + "*" + out.count);
-                    }
+            int requirement = 0;
+            boolean foundLimit = false;
+            boolean duration = false;
+            for (String token : parts[1].split("\\s+")) {
+                var limit = LIMIT.matcher(token);
+                if (limit.matches()) {
+                    if (local && (required.isEmpty() || !token.startsWith(required) || foundLimit))
+                        throw new IOException("Unexpected machine requirement " + token);
+                    requirement = Integer.parseInt(limit.group(1));
+                    foundLimit = true;
+                } else if (machine.equals("blast_furnace") && token.equals("@duration:6000")) {
+                    duration = true;
+                } else if (!token.startsWith("@")) {
+                    Stack out = Stack.parse(token);
+                    outputs.add(id(out.key) + "*" + out.count);
+                } else if (local && !token.equals("@ignoreSameInputOutput")
+                        && !(machine.equals("electric_furnace") && token.startsWith("@xp:"))) {
+                    throw new IOException("Unsupported machine attribute " + token);
                 }
-                register(machine, source, null, String.join("+", outputs), requirement);
+            }
+            if (local && ((!required.isEmpty() && !foundLimit) || (machine.equals("blast_furnace") && !duration)))
+                throw new IOException("Missing machine requirement " + line);
+            if (local && machine.equals("electric_furnace") && (source.count != 1 || outputs.size() != 1))
+                throw new IOException("Invalid smelting recipe " + line);
+            if (local && !line.contains("@ignoreSameInputOutput")) {
+                for (String alias : variants(source.key)) for (String output : outputs)
+                    if (output.startsWith(alias + "*")) throw new IOException("Recipe consumes its result " + line);
+            }
+            var rows = register(machine, source, null, String.join("+", outputs), requirement);
+            if (local && machine.equals("electric_furnace") && line.contains("@xp:")) {
+                float xp = Float.parseFloat(line.substring(line.indexOf("@xp:") + 4).strip());
+                if (xp < 0 || !Float.isFinite(xp)) throw new IOException("Invalid smelting XP");
+                rows.replaceAll(row -> row + "\t" + xp);
             }
         }
+    }
+
+    private byte[] machines() throws IOException {
+        for (String name : MACHINES) read(name,false);
         vanilla();
         canner();
         if (recipes.size() != 355) throw new IOException("Unexpected IC2 recipe registry size " + recipes.size());
@@ -151,7 +196,58 @@ public final class MachineImport {
         return table(data, 420, "machine");
     }
 
-    private void register(String group, Stack input, Stack container, String output, int cost) throws IOException {
+    static void override(Map<String,byte[]> local, Map<String,byte[]> merged) throws IOException {
+        var importer = new MachineImport(local);
+        if (local.containsKey("assets/ic2/config/uu_recipes.ini"))
+            merged.put("ic2/legacy-assembly.tsv",importer.assembly(true));
+        var replaced = MACHINES.stream().filter(name -> local.containsKey("assets/ic2/config/" + name + ".ini")).toList();
+        if (replaced.isEmpty()) return;
+        for (String name : replaced) importer.read(name,true);
+        String path = "ic2/machine-recipes.tsv";
+        var rows = new String(merged.get(path),UTF_8).lines().toList();
+        var result = new StringBuilder(rows.getFirst()).append('\n');
+        for (String row : rows.subList(1,rows.size())) {
+            String[] fields = row.split("\t");
+            String source = switch (fields[1]) {
+                case "electric_furnace" -> "furnace";
+                case "centrifuge" -> "thermal_centrifuge";
+                case "ore_washing_plant" -> "ore_washer";
+                case "metal_former" -> switch (fields[2]) {
+                    case "1" -> "metal_former_rolling";
+                    case "2" -> "metal_former_cutting";
+                    default -> "metal_former_extruding";
+                };
+                // In the pinned registry only these three ore-dictionary groups load late.
+                case "block_cutter" -> switch (fields[0]) {
+                    case "21", "22", "23" -> "block_cutter_late";
+                    default -> "block_cutter";
+                };
+                default -> fields[1];
+            };
+            if (!replaced.contains(source)) result.append(row).append('\n');
+        }
+        int next = rows.size() + 1;
+        if (replaced.contains("furnace")) {
+            var defaults = new MachineImport(Map.of());
+            defaults.vanilla();
+            var inputs = new java.util.HashSet<String>();
+            for (var group : importer.recipes.values()) for (String row : group)
+                if (row.startsWith("electric_furnace\t")) inputs.add(row.split("\t")[2]);
+            for (var group : defaults.recipes.values()) {
+                for (String row : group) if (!inputs.contains(row.split("\t")[2]))
+                    result.append(next).append('\t').append(row).append('\n');
+                next++;
+            }
+        }
+        for (var group : importer.recipes.values()) {
+            for (String row : group) result.append(next).append('\t').append(row).append('\n');
+            next++;
+        }
+        ic2.port.logic.Recipes.validateTable(result.toString().lines().toList());
+        merged.put(path,result.toString().getBytes(UTF_8));
+    }
+
+    private List<String> register(String group, Stack input, Stack container, String output, int cost) throws IOException {
         int mode = switch (group) {
             case "metal_former_rolling" -> 1;
             case "metal_former_cutting" -> 2;
@@ -172,6 +268,7 @@ public final class MachineImport {
                     + secondary + "\t" + output + "\t" + cost);
         }
         if (recipes.put(key, rows) != null) throw new IOException("Duplicate recipe " + key);
+        return rows;
     }
 
     private List<String> variants(String key) {

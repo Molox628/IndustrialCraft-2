@@ -22,6 +22,9 @@ final class EquipmentReadoutTest {
 
     @Test void displayedChargeUsesThreeSignificantDigitsAndKeepsTinyValues() {
         assertEquals("0 /30 k EU",HudReadout.charge(0,30000));
+        assertEquals("800 m/10 k EU",HudReadout.charge(.8,10000));
+        assertEquals("5.25 /10 k EU",HudReadout.charge(5.25,10000));
+        assertEquals("125 µ/10 k EU",HudReadout.charge(.000125,10000));
         assertEquals("987 /10 M EU",HudReadout.charge(987,10_000_000));
         assertEquals("1.23 k/1 M EU",HudReadout.charge(1234,1_000_000));
         assertEquals("1.24 k/300 k EU",HudReadout.charge(1235,300_000));

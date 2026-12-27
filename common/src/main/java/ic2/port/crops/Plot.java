@@ -29,6 +29,15 @@ public final class Plot {
     private Seed seed;
     private int size = 1, points, water, fertilizer, herbicide;
     private boolean crossing;
+    private int growthPhase = -1;
+
+    /** One roll per loaded plot, before its first server tick. The phase is not part of the saved crop. */
+    boolean growthDue(RandomGenerator random) {
+        if (growthPhase < 0) growthPhase = random.nextInt(INTERVAL);
+        if (++growthPhase != INTERVAL) return false;
+        growthPhase = 0;
+        return true;
+    }
 
     public Seed seed() { return seed; }
     public Crop crop() { return seed == null ? null : seed.crop(); }

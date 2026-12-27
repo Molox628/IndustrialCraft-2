@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -206,7 +207,7 @@ class WireBlock extends PipeBlock implements EntityBlock {
             if (!replace(level, pos, state, cable.insulation() - 1)) return;
             tool.hurtAndBreak(3, player, hand);
             Block.popResource(level, pos, new ItemStack(BuiltInRegistries.ITEM.getValue(RUBBER)));
-            AudioContent.play(level, pos, "Tools/InsulationCutters.ogg");
+            AudioContent.local(player, Vec3.atCenterOf(pos), "Tools/InsulationCutters.ogg");
             return;
         }
     }

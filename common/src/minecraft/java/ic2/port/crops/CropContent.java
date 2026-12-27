@@ -5,6 +5,7 @@ import dev.architectury.event.events.common.InteractionEvent;
 import ic2.port.config.ExperimentalConfig;
 import java.util.EnumSet;
 import java.util.Set;
+import java.util.List;
 import java.util.function.Supplier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class CropContent {
@@ -41,7 +43,7 @@ public final class CropContent {
         return new ItemStack(BuiltInRegistries.ITEM.getOptional(Identifier.parse(name)).orElseThrow(), count);
     }
     private static Supplier<Block> machine(String name) {
-        var block = BLOCKS.<Block>register(name, () -> new FarmMachineBlock(block(name).strength(2,10)
+        var block = BLOCKS.<Block>register(name, () -> new FarmMachineBlock(block(name).mapColor(MapColor.METAL).strength(2,10)
                 .pushReaction(PushReaction.IMMOVEABLE)));
         ITEMS.register(name, () -> new BlockItem(block.get(), item(name).useBlockDescriptionPrefix()));
         return block;
@@ -58,7 +60,7 @@ public final class CropContent {
             Crop crop = Crop.find(id.strip().replaceFirst("^ic2:", ""));
             if (crop != null && crop != Crop.WEED) DISABLED.add(crop);
         }
-        sticks = BLOCKS.register("crop_stick", () -> new CropSticksBlock(block("crop_stick").strength(.8f,.2f).sound(BlockSoundSets.GRASS)
+        sticks = BLOCKS.register("crop_stick", () -> new CropSticksBlock(block("crop_stick").mapColor(MapColor.PLANT).strength(.8f,.2f).sound(BlockSoundSets.GRASS)
                 .noCollision().noOcclusion().pushReaction(PushReaction.POPPED).lightLevel(CropSticksBlock::light)));
         ITEMS.register("crop_stick", () -> new BlockItem(sticks.get(), item("crop_stick").useBlockDescriptionPrefix()));
         cropType = TYPES.register("crop_stick", () -> new BlockEntityType<>(CropEntity::new, Set.of(sticks.get())));
@@ -66,7 +68,7 @@ public final class CropContent {
         analyzer = ITEMS.register("cropnalyzer", () -> new Cropnalyzer(item("cropnalyzer").stacksTo(1)));
         ITEMS.register("weeding_trowel", () -> new Item(item("weeding_trowel").stacksTo(1)));
         ITEMS.register("terra_wart", () -> new TerraWart(item("terra_wart")));
-        for (String name : Set.of("fertilizer", "weed_ex_cell", "milk_wart", "oil_berry", "hops"))
+        for (String name : List.of("fertilizer", "weed_ex_cell", "milk_wart", "oil_berry", "hops"))
             ITEMS.register(name, () -> new Item(item(name)));
         ITEMS.register("partial_water_cell", () -> new CropCell(item("partial_water_cell"), CropCell.WATER));
         ITEMS.register("partial_weed_ex_cell", () -> new CropCell(item("partial_weed_ex_cell"), CropCell.WEED_EX));

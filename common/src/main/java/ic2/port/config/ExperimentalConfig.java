@@ -4,12 +4,15 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.NumberFormat;
+import java.text.ParsePosition;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
-/** Read the original IC2.ini notation once, before registration. Never rewrite the user's file. */
+/** Read IC2.ini once before registration. Only an explicit sound slider edit writes an existing file. */
 public final class ExperimentalConfig {
     private static volatile Map<String, String> options = Map.of();
 
@@ -23,9 +26,33 @@ public final class ExperimentalConfig {
             merged.putAll(parse(Files.readString(target)));
             if (!"Experimental".equalsIgnoreCase(merged.get("profiles/selected")))
                 throw new IllegalArgumentException("IC2 26.4 supports only the Experimental profile in " + target);
+            migrateLegacyOptions(merged);
             options = Map.copyOf(merged);
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not load " + target, ex);
+        }
+    }
+
+    /** Apply 2.8.222's upgrade rules to this load only. The original file remains available to older versions. */
+    private static void migrateLegacyOptions(Map<String,String> merged) {
+        // The presence of copperOre identified the old four-key layout. A true value
+        // never forces a disabled ore back on. These old booleans only recognized "true".
+        if (merged.containsKey("worldgen/copperOre")) {
+            for (String metal : new String[]{"copper", "tin", "uranium", "lead"}) {
+                String old = merged.remove("worldgen/" + metal + "Ore");
+                if (old != null && !Boolean.parseBoolean(old))
+                    merged.put("worldgen/" + metal + "/enabled", "false");
+            }
+        }
+        String sound = merged.remove("misc/enableIc2Audio");
+        if (sound != null) merged.put("audio/enabled", Boolean.toString(Boolean.parseBoolean(sound)));
+        String limit = merged.remove("misc/maxAudioSourceCount");
+        if (limit != null) {
+            // Legacy Config.Value.getInt accepted a US-format numeric prefix. If the number
+            // is unreadable, keep the current setting or its bundled default.
+            Number count = NumberFormat.getInstance(Locale.US).parse(limit, new ParsePosition(0));
+            if (count != null && Double.isFinite(count.doubleValue()))
+                merged.put("audio/maxSourceCount", Integer.toString(count.intValue()));
         }
     }
 
@@ -57,7 +84,8 @@ public final class ExperimentalConfig {
     }
     public static double number(String key, double fallback) {
         try {
-            double value = Double.parseDouble(text(key, ""));
+            String raw = text(key, "");
+            double value = Double.parseDouble(key.equals("audio/volume") ? AudioVolumeFile.numberPart(raw) : raw);
             return Double.isFinite(value) ? value : fallback;
         } catch (NumberFormatException ex) { return fallback; }
     }

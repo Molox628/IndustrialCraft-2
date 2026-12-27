@@ -32,7 +32,9 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 /** The only client input other than ordinary slot clicks is a validated button number. */
 public final class StorageMenu extends AbstractContainerMenu {
     static RegistrySupplier<MenuType<StorageMenu>> type;
-    private static final int FIELDS = 4;
+    // 0..3 retain the original layout. Each extra data slot transmits 16 bits.
+    private static final int FRACTION = 4;
+    private static final int FIELDS = FRACTION + 4;
     private static final int PLAYER = 36;
     final StorageLayout layout;
     private final Player owner;
@@ -75,6 +77,10 @@ public final class StorageMenu extends AbstractContainerMenu {
                     case 1 -> energy.getAsInt() >>> 16;
                     case 2 -> mode.getAsInt();
                     case 3 -> tile.getBlockState().getValue(LIT) ? 1 : 0;
+                    case 4, 5, 6, 7 -> {
+                        if (layout.transformer || !(tile instanceof FractionalStorage storage)) yield 0;
+                        yield StoredEnergy.word(storage.storedFraction(), key - FRACTION);
+                    }
                     default -> throw new IndexOutOfBoundsException(key);
                 };
             }
@@ -121,6 +127,9 @@ public final class StorageMenu extends AbstractContainerMenu {
     }
 
     int energy() { return StorageLayout.join(data.get(0), data.get(1)); }
+    double exactEnergy() {
+        return StoredEnergy.fromMenu(energy(), layout.capacity, i -> data.get(i + FRACTION));
+    }
     int mode() { return data.get(2); }
     boolean active() { return data.get(3) != 0; }
 

@@ -2,7 +2,38 @@
 from equipment_test import require
 
 
+def fractional(game):
+    for x, fuel, amount in ((2, "minecraft:redstone", 800), (5, "ic2:single_use_battery", 1200),
+                            (8, "ic2:energium_dust", 16000)):
+        pos = f"{x} 288 11"
+        start = 4000000 - amount
+        game.batch(f"setblock {pos} ic2:mfe{{ic2Energy:{start},ic2EnergyFraction:0.2d}}",
+                   f"item replace block {pos} container.1 with {fuel} 2")
+        game.advance(2)
+        require(game, "IC2_HOLD", f"data get block {pos}",
+                f"execute if block {pos} ic2:mfe{{ic2Energy:{start},ic2EnergyFraction:0.2d}}"
+                f" if items block {pos} container.1 {fuel}[count=2] run say IC2_HOLD")
+        game.batch(f"data remove block {pos} ic2EnergyFraction")
+        game.advance(2)
+        require(game, "IC2_SPEND", f"data get block {pos}",
+                f"execute if block {pos} ic2:mfe{{ic2Energy:4000000}} unless data block {pos} ic2EnergyFraction"
+                f" if items block {pos} container.1 {fuel}[count=1] run say IC2_SPEND")
+    # Same balance after both slots run. The item changes must still be committed.
+    game.batch("setblock 11 288 11 ic2:mfe{ic2Energy:0,ic2EnergyFraction:0.75d}",
+               "item replace block 11 288 11 container.0 with ic2:re_battery",
+               "item replace block 11 288 11 container.1 with ic2:re_battery[custom_data={ic2ChargeFraction:0.75d}]")
+    game.advance(1)
+    require(game, "IC2_SWAP", "data get block 11 288 11",
+            "execute if block 11 288 11 ic2:mfe{ic2Energy:0,ic2EnergyFraction:0.75d}"
+            " if items block 11 288 11 container.0 ic2:re_battery[custom_data~{ic2ChargeFraction:0.75d}]"
+            " if items block 11 288 11 container.1 ic2:re_battery"
+            ' unless data block 11 288 11 Items[{Slot:1b}].components."minecraft:custom_data".ic2ChargeFraction'
+            " run say IC2_SWAP")
+    print("PASS indivisible fuel at capacity and equal fractional slot exchange", flush=True)
+
+
 def verify(game):
+    fractional(game)
     game.batch(
         # The upper CESU must retain its packet. The top of a chargepad is never an input.
         "setblock 4 282 3 ic2:cesu[facing=down]{ic2Energy:128}",

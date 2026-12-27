@@ -1,6 +1,10 @@
 package ic2.port.equipment.mixin;
 
 import ic2.port.equipment.ChainsawShearing;
+import ic2.port.materials.WrenchItem;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,6 +19,15 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 /** Preserve both loaders' permission, break-event and drop paths, including the final powered use. */
 @Mixin(ServerPlayerGameMode.class)
 abstract class ChainsawLootMixin {
+    @Shadow @Final protected ServerPlayer player;
+
+    // Right-clicking an offhand wrench still runs the loader's destroyBlock. Use the actual tool
+    // for the mining callback and loot copy without swapping anything in the player's inventory.
+    @ModifyVariable(method = "destroyBlock", at = @At("STORE"), ordinal = 0)
+    private ItemStack ic2$miningTool(ItemStack stack, BlockPos pos) {
+        return WrenchItem.miningTool(player, pos, stack);
+    }
+
     @ModifyArg(method = "destroyBlock", index = 5, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/block/Block;playerDestroy(Lnet/minecraft/server/level/ServerLevel;"
                     + "Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/core/BlockPos;"

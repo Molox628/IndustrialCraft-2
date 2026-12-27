@@ -29,7 +29,7 @@ abstract class ChargedGear extends Item implements ElectricDevice {
     /** ElectricItemManager.use charges from compatible worn power packs before and after an action. */
     private static void topUp(ItemStack stack, LivingEntity owner) {
         if (!(stack.getItem() instanceof ElectricDevice gear) || stack.getCount() != 1) return;
-        int room = gear.capacity() - EnergizedItem.charge(stack);
+        int room = EnergizedItem.room(stack);
         if (room <= 0) return;
         var source = owner.getItemBySlot(EquipmentSlot.CHEST);
         if (stack != source && source.getItem() instanceof Wearables pack && pack.canProvideEnergy() && pack.tier() >= gear.tier())
@@ -85,7 +85,6 @@ abstract class ChargedGear extends Item implements ElectricDevice {
         if (gear == Gear.MINING_LASER)
             tooltip.accept(Component.translatable("ic2.hud.mode", MiningLaser.setting(stack)));
         if (gear.scannerRadius() > 0) tooltip.accept(Component.translatable("ic2.scanner.range", gear.scannerRadius()));
-        tooltip.accept(Component.literal(HudReadout.charge(EnergizedItem.charge(stack), capacity())));
         if (gear == Gear.CHAINSAW && (flag.isAdvanced() || mode(stack) == 1))
             tooltip.accept(Component.translatable(mode(stack) == 1 ? "ic2.hud.shear.off" : "ic2.hud.shear.on"));
     }

@@ -1,5 +1,7 @@
 package ic2.port.mining;
 
+import ic2.port.client.GaugeRenderer;
+import ic2.port.logic.GaugeUnits;
 import ic2.port.client.MachineTank;
 import ic2.port.logic.MachineCanner;
 import java.util.ArrayList;
@@ -147,11 +149,13 @@ final class MiningScreen extends IndustrialScreen<MiningMenu> {
         super.extractBackground(g);
         if (menu.layout.kind() == PUMP) pump(g);
         else region(g, menu.layout.kind() == MINER ? MINER_IMAGE : ADVANCED_IMAGE, 0, 0, 0, 0, 176, imageHeight);
-        int x = menu.layout.boltX(), y = menu.layout.boltY(), height = scaled(menu.energy(), menu.capacity(), 13);
+        int x = menu.layout.boltX(), y = menu.layout.boltY();
         region(g, COMMON, x - 4, y - 1, 96, 64, 16, 16);
-        region(g, COMMON, x, y + 13 - height, 116, 78 - height, 7, height);
-        if (hovered(g, x - 4, y - 1, 16, 16))
-            g.setTooltipForNextFrame(Component.literal(menu.energy() + " / " + menu.capacity() + " EU"), g.mouseX(), g.mouseY());
+        double energy = menu.exactEnergy();
+        GaugeRenderer.fill(g,COMMON,leftPos+x,topPos+y,116,65,7,13,energy,menu.capacity(),true);
+        int dx = g.mouseX() - leftPos - x, dy = g.mouseY() - topPos - y;
+        if (dx >= 0 && dx <= 7 && dy >= 0 && dy <= 13)
+            g.setTooltipForNextFrame(Component.literal(GaugeUnits.energy(energy, menu.capacity())), g.mouseX(), g.mouseY());
         region(g, INFO, 3, 3, 0, 0, 10, 10);
         if (hovered(g, 3, 3, 10, 10)) {
             var lines = new ArrayList<Component>();

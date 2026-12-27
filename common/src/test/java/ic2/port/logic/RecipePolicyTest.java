@@ -1,6 +1,7 @@
 package ic2.port.logic;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -68,5 +69,40 @@ final class RecipePolicyTest {
         assertFalse(disabled.enderChest());
         assertFalse(disabled.crafting("minecraft","minecraft:ender_chest"));
         assertTrue(disabled.crafting("ic2","ic2:personal_chest"));
+    }
+
+    @Test void smeltingAloneEnablesTheLoadHookAndOnlyUsesExactMaterialTags() {
+        var defaults = rules("","",true,false);
+        assertFalse(defaults.smeltToIc2());
+        var enabled = new RecipePolicy("","",true,false,true,(id,tag)->false);
+        assertTrue(enabled.configured());
+        assertTrue(enabled.smeltToIc2());
+        assertTrue(RecipePolicy.materialTag("c:ingots/tin"));
+        assertTrue(RecipePolicy.materialTag("c:dusts/silver"));
+        for (var key : List.of("c:ingots","c:ingots/","c:ores_in_ground/stone","test:ingots/tin","c:ingots/a/b"))
+            assertFalse(RecipePolicy.materialTag(key),key);
+        assertEquals(Map.of("foreign:tin","ic2:tin_ingot"),RecipePolicy.equivalents(List.of(
+                List.of("foreign:tin","ic2:tin_ingot","foreign:ambiguous"),
+                List.of("ic2:tin_ingot","ic2:lead_ingot","foreign:mixed"),
+                List.of("ic2:lead_ingot","foreign:ambiguous"),List.of("foreign:unknown"))));
+    }
+
+    @ic2.port.assets.RequiresImport
+    @Test void reloadRestoresImportedFurnaceOutputAndUsesFinalProductXp() {
+        var clay = Recipes.find("electric_furnace",0,"minecraft:clay_ball");
+        var brick = new Recipes.Stack("minecraft:brick",1);
+        assertEquals(List.of(brick),clay.outputs());
+        try {
+            Recipes.bindSmelting(Map.of("minecraft:brick","ic2:tin_ingot"));
+            var changed = Recipes.find("iron_furnace",0,"minecraft:clay_ball","");
+            assertEquals(List.of(new Recipes.Stack("ic2:tin_ingot",1)),changed.outputs());
+            assertEquals(.5f,MachineExperience.perItem(changed.outputs().getFirst().id()));
+            assertTrue(Recipes.all().contains(changed));
+            assertEquals(List.of(new Recipes.Stack("minecraft:brick",4)),
+                    Recipes.find("extractor",0,"minecraft:bricks").outputs());
+        } finally {
+            Recipes.bindSmelting(Map.of());
+        }
+        assertSame(clay,Recipes.find("electric_furnace",0,"minecraft:clay_ball"));
     }
 }

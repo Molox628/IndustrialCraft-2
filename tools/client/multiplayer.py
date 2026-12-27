@@ -92,6 +92,8 @@ def exercise(game,peers):
     print("PASS exactly one payout for two buyers and one stock item, one price retained",flush=True)
     exercise_customers(game,peers)
     exercise_wrenches(game,peers)
+    exercise_matter(game,peers)
+    exercise_automation(game,peers)
     exercise_rejoin(game,peers)
 
 
@@ -252,6 +254,104 @@ def exercise_wrenches(game,peers):
     assert_drops(game,{"ic2:energy_o_mat":1,"minecraft:emerald":9,
                        "ic2:advanced_re_battery":1,"ic2:transformer_upgrade":2},"EU")
     print("PASS wrench ownership, refusal cost, inventory and block drop counts",flush=True)
+
+
+def exercise_matter(game,peers):
+    game.batch("clear @a","kill @e[type=item]","setblock 8 78 8 air",
+               'setblock 7 78 8 ic2:pattern_storage{patterns:["ic2:iridium_ore","minecraft:diamond"]}',
+               'setblock 8 78 8 ic2:replicator[facing=south]{tank:120,eu:820}',
+               "item replace block 8 78 8 container.5 with ic2:overclocker_upgrade")
+    barrier(peers,"open-uu")
+    for who,action,result in ((0,"next","second"),(1,"prev","first"),(0,"start","stalled"),
+                              (1,"repeat","repeating"),(0,"stop","stopped")):
+        if action=="repeat":
+            game.batch("setblock 7 78 8 air")
+        barrier(peers[who:who+1],"uu-"+action)
+        barrier(peers,"uu-"+result)
+    assert_server(game,'execute if block 8 78 8 ic2:replicator{mode:0,eu:0,euExact:0.7999999999999545d,tank:119}'
+                  ' unless items block 8 78 8 container.1 *',"UU_STOPPED")
+    game.batch("setblock 8 78 8 air","setblock 7 78 8 air")
+    barrier(peers,"closed-uu")
+    print("PASS two replicator screens, left and right clicks, selection, start, fractional EU and stop",flush=True)
+    game.batch("clear @a","kill @e[type=item]",
+               'setblock 8 78 8 ic2:iridium_storage_box{Items:[{Slot:125b,id:"minecraft:diamond",count:17}]}',
+               'item replace entity @a weapon.mainhand with ic2:electric_wrench[custom_data={ic2Charge:3000}]')
+    barrier(peers,"box-ready")
+    barrier(peers,"wrench.electric_wrench.box")
+    time.sleep(.5)
+    assert_server(game,"execute if block 8 78 8 air","BOX_REMOVED")
+    assert_drops(game,{"ic2:iridium_storage_box":1,"minecraft:diamond":0},"BOX")
+    packed = ('{id:"ic2:iridium_storage_box",components:{"minecraft:container":'
+              '[{slot:125,item:{id:"minecraft:diamond",count:17}}]}}')
+    verify_dismantling(game,packed,"BOX_SLOT_125","BOX")
+    game.batch("clear @a","kill @e[type=item]",
+               'setblock 8 78 8 ic2:mfe[facing=south]{ic2Energy:1000,ic2Mode:1,Items:[{Slot:1b,id:"ic2:re_battery",count:1}]}',
+               'item replace entity @a weapon.mainhand with ic2:electric_wrench[custom_data={ic2Charge:3000}]')
+    barrier(peers,"mfe-ready")
+    barrier(peers,"wrench.electric_wrench.mfe")
+    time.sleep(.5)
+    assert_server(game,"execute if block 8 78 8 air","MFE_REMOVED")
+    assert_drops(game,{"ic2:mfe":1,"ic2:re_battery":1,"ic2:machine":0},"MFE")
+    verify_dismantling(game,'{id:"ic2:mfe",components:{"minecraft:custom_data":{ic2StoredEu:800}}}',"MFE_EU","MFE")
+    print("PASS two electric wrenches, one box drop and one payment",flush=True)
+    print("PASS concurrent MFE removal, 800 EU, one battery and one payment",flush=True)
+    game.batch("clear @a","kill @e[type=item]")
+    for name in ("batbox","cesu","mfe","mfsu","chargepad_batbox","chargepad_cesu",
+                 "chargepad_mfe","chargepad_mfsu","advanced_miner"):
+        game.batch("setblock 8 78 8 ic2:"+name+"{ic2Energy:800,ic2EnergyFraction:0.8000000000000682d}")
+        barrier(peers,"open-storage-"+name)
+        barrier(peers,"stored-eu."+name)
+        game.batch("setblock 8 78 8 air")
+        barrier(peers,"closed-storage-"+name)
+    print("PASS both clients received exact stored EU in nine menus",flush=True)
+
+
+def verify_dismantling(game,packed,tag,machine):
+    game.batch("scoreboard players set packed checkqty 0",
+               'execute as @e[type=item] if data entity @s Item'+packed+' run scoreboard players add packed checkqty 1',
+               'execute as @a if data entity @s Inventory['+packed+'] run scoreboard players add packed checkqty 1')
+    assert_server(game,"execute if score packed checkqty matches 1",tag)
+    for charge in (2000,3000):
+        game.batch("scoreboard players set paid checkqty 0",
+                   f"execute as @a if items entity @s weapon.mainhand ic2:electric_wrench[custom_data~{{ic2Charge:{charge}}}] "
+                   "run scoreboard players add paid checkqty 1")
+        assert_server(game,"execute if score paid checkqty matches 1",machine+"_CHARGE_"+str(charge))
+
+
+
+def exercise_automation(game,peers):
+    # Native 26.4 buttons. The two clients alternate control of the same block.
+    left,middle,right=1,2,3
+    weighted=[
+        (79,33,middle,"top",0), (79,33,left,"top",2),
+        (80,33,left,"gap",2), (79,33,right,"top",0)]
+    cases=[
+        ("weighted_item_distributor","",14,0,weighted),
+        ("weighted_fluid_distributor","",14,0,weighted),
+        ("sorting_machine","{ic2Default:1}",11,1,[
+            (60,36,middle,"bottom",1), (61,36,left,"gap",1), (60,36,right,"bottom",0)]),
+        ("fluid_regulator","",9,0,[
+            (141,52,middle,"gap",0), (140,52,middle,"unit.+1",1), (140,76,left,"unit.-1",0)]),
+        ("fluid_distributor","",10,0,[
+            (135,66,middle,"mode",1), (136,66,middle,"gap",1), (135,66,right,"mode",0)])]
+    game.batch("clear @a","kill @e[type=item]","setblock 8 78 8 air")
+    for machine,initial,field,previous,steps in cases:
+        game.batch(f"setblock 8 78 8 ic2:{machine}[facing=south]{initial}")
+        barrier(peers,"open-auto-"+machine)
+        barrier(peers,f"auto-read.{machine}.0.{field}.{previous}")
+        for step,(x,y,button,label,value) in enumerate(steps,1):
+            who=step%2
+            barrier(peers[who:who+1],f"auto-click.{machine}.{step}.{x}.{y}.{button}.{label}")
+            if value==previous:
+                time.sleep(.25)  # allow a spurious update to reach both screens
+            barrier(peers,f"auto-read.{machine}.{step}.{field}.{value}")
+            expected={14:"ic2Priority:[I;1]" if value else "ic2Priority:[I;]",
+                      11:f"ic2Default:{value}",9:f"ic2Rate:{value}",10:f"ic2Mode:{value}b"}[field]
+            assert_server(game,f"execute if block 8 78 8 ic2:{machine}{{{expected}}}",f"AUTO_{machine}_{step}")
+            previous=value
+        game.batch("setblock 8 78 8 air")
+        barrier(peers,"closed-auto-"+machine)
+    print("PASS two clients, five automation screens, labels, last pixels, gaps, middle clicks and server state",flush=True)
 
 
 def exercise_rejoin(game,peers):

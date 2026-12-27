@@ -4,5 +4,6 @@
   "ic2.hud.vision.on": "Night vision enabled",
   "ic2.hud.vision.off": "Night vision disabled",
   "ic2.painter.controls": "Use in air while holding Mode Switch to toggle automatic refill",
+  "ic2.hud.attack_damage": "Attack Damage",
   "ic2.hud.radioactive": "Radioactive. Wear a full hazmat suit or use a containment box."
 }

@@ -1,5 +1,8 @@
 package ic2.port.rotors;
 
+import ic2.port.materials.IndustrialMachineBlock;
+import java.util.List;
+import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -47,6 +50,9 @@ final class WorldBlock extends Block implements EntityBlock {
     @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
         if (level.isClientSide()) return null;
         return (world, pos, block, entity) -> { if (entity instanceof WorldMachine rotor) rotor.tick(); };
+    }
+    @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
+        return IndustrialMachineBlock.salvage(state, context, super.getDrops(state, context));
     }
     @Override protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                                    Player player, InteractionHand hand, BlockHitResult hit) {

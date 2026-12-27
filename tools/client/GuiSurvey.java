@@ -28,6 +28,21 @@ final class GuiSurvey {
     }
 
     private void gauge(Minecraft mc) {
+        if (Boolean.getBoolean("ic2.tankWater")) {
+            int pct=LEVELS[gaugeFrame];
+            if (target.equals("electrolyzer")) DeviceGaugeSurvey.frame(mc,target,pct,delay==0);
+            else if (target.equals("ore_washing_plant") && mc.player.containerMenu instanceof ic2.port.MachineMenu menu
+                    && menu.name.equals(target)) {
+                set(menu,7,80*pct);
+                var window=mc.getWindow();
+                mc.mouseHandler.onMove(window.handle(),5,5,0,0);
+            } else throw new IllegalStateException("Expected water input or water tank");
+            return;
+        }
+        if (Boolean.getBoolean("ic2.deviceGauges")) {
+            DeviceGaugeSurvey.frame(mc,target,LEVELS[gaugeFrame],delay==0);
+            return;
+        }
         if (mc.player.containerMenu instanceof ic2.port.reactor.ReactorMenu reactor && target.equals("nuclear_reactor")) {
             reactor.setData(0,25); // 9 columns, liquid mode
             reactor.setData(2,LEVELS[gaugeFrame]*100);
@@ -62,9 +77,11 @@ final class GuiSurvey {
         for (int index : new int[]{1,3,9,ic2.port.MachineMenu.WORK_HEAT}) set(machine,index,100);
     }
     private boolean done;
+    private final ClickParityProbe clickParity=Boolean.getBoolean("ic2.clickParity") ? new ClickParityProbe() : null;
+    private final LoaderMapProbe loaderMap=Boolean.getBoolean("ic2.loaderMap") ? new LoaderMapProbe() : null;
 
     GuiSurvey() throws Exception {
-        machines=Files.readAllLines(Path.of("screens.txt"),StandardCharsets.UTF_8);
+        machines=clickParity!=null ? List.of("mfe") : loaderMap!=null ? List.of("chunk_loader") : Files.readAllLines(Path.of("screens.txt"),StandardCharsets.UTF_8);
         if (machines.isEmpty() || machines.stream().anyMatch(id->!id.matches("[a-z_0-9]+")))
             throw new IllegalArgumentException("Invalid machine list");
         controls=new PrintWriter(Files.newBufferedWriter(Path.of("widgets.tsv"),StandardCharsets.UTF_8));
@@ -141,6 +158,24 @@ final class GuiSurvey {
     }
 
     void tick(Minecraft mc) throws Exception {
+        if (clickParity!=null) {
+            if (!done && clickParity.tick(mc)) {
+                report.close();
+                controls.close();
+                done=true;
+                System.out.println("IC2_CLIENT_PASS click parity");
+            }
+            return;
+        }
+        if (loaderMap!=null) {
+            if (!done && loaderMap.tick(mc)) {
+                report.close();
+                controls.close();
+                done=true;
+                System.out.println("IC2_CLIENT_PASS map toggles");
+            }
+            return;
+        }
         if (stage==6) gauge(mc);
         if (done || delay-->0) return;
         switch (stage) {
@@ -157,6 +192,8 @@ final class GuiSurvey {
                     report.close();
                     controls.close();
                     if (rules!=null) rules.close();
+                    if (Boolean.getBoolean("ic2.tankWater")) DeviceGaugeSurvey.finish(1);
+                    if (Boolean.getBoolean("ic2.deviceGauges")) DeviceGaugeSurvey.finish(machines.size());
                     done=true;
                     System.out.println("IC2_CLIENT_PASS GUI survey of "+next+" entries");
                     return;
@@ -197,7 +234,7 @@ final class GuiSurvey {
                         return;
                     }
                     System.out.println("IC2_SURVEY "+target+" "+screen.getClass().getSimpleName());
-                    if (Boolean.getBoolean("ic2.gauges")) {
+                    if (Boolean.getBoolean("ic2.gauges") || Boolean.getBoolean("ic2.deviceGauges") || Boolean.getBoolean("ic2.tankWater")) {
                         report.flush();
                         gaugeFrame=0;
                         stage=6;

@@ -1,5 +1,7 @@
 package ic2.port;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.energy.StorageSlots;
 import ic2.api.energy.EnergyLoss;
 import ic2.api.energy.EnergyNode;
 import ic2.api.energy.EnergyPort;
@@ -43,7 +45,7 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 public final class EnergyNetwork implements IEnergyNet {
     public static final IEnergyNet INSTANCE = new EnergyNetwork();
 
-    private record Entry(BlockEntity owner, EnergyNode endpoint, boolean managed, EnergySides restrictions) {
+    record Entry(BlockEntity owner, EnergyNode endpoint, boolean managed, EnergySides restrictions) {
         Entry(BlockEntity owner, EnergyNode endpoint) { this(owner, endpoint, false, null); }
         IColoredEnergyTile paint() {
             if (restrictions instanceof IColoredEnergyTile local) return local;
@@ -64,6 +66,20 @@ public final class EnergyNetwork implements IEnergyNet {
 
     private static final ThreadLocal<Map<ServerLevel, Map<Point, Entry>>> PENDING =
             ThreadLocal.withInitial(HashMap::new);
+    // Native MeOw installs a per-level intake before the first tick. Other
+    // loaders keep the original ordered map and never create a regional batch.
+    interface Intake {
+        void add(Point position, Entry entry);
+        void finish();
+        void discard();
+    }
+    static java.util.function.Supplier<Map<Point, Entry>> intake;
+
+    static Map<Point, Entry> pending(ServerLevel level) {
+        return PENDING.get().computeIfAbsent(level, ignored ->
+                intake == null ? new LinkedHashMap<>() : intake.get());
+    }
+
     private static final class Dimension {
         final EnergyGrid grid = new EnergyGrid();
         final Map<Point, Entry> external = new LinkedHashMap<>();
@@ -161,7 +177,7 @@ public final class EnergyNetwork implements IEnergyNet {
     }
 
     public static void unload(ServerLevel level) {
-        PENDING.get().remove(level);
+        if (PENDING.get().remove(level) instanceof Intake requests) requests.discard();
         METERS.get().remove(level);
         var state = GRIDS.get().remove(level);
         if (state != null) notifyChanges(level, state.current, Map.of(), false);
@@ -169,6 +185,7 @@ public final class EnergyNetwork implements IEnergyNet {
 
     public static void stopped(MinecraftServer server) {
         for (var level : List.copyOf(GRIDS.get().keySet())) if (level.getServer() == server) unload(level);
+        for (var ports : PENDING.get().values()) if (ports instanceof Intake requests) requests.discard();
         PENDING.remove();
         METERS.remove();
         GRIDS.remove();
@@ -177,7 +194,7 @@ public final class EnergyNetwork implements IEnergyNet {
     /** One pending reading per player, delivered after this tick's transfers. A missing endpoint reports null. */
     public static void measure(ServerLevel level, Player viewer, BlockPos pos, Consumer<EnergyGrid.Measurement> receiver) {
         if (viewer.level() != level) return;
-        PENDING.get().computeIfAbsent(level, k -> new LinkedHashMap<>());
+        pending(level);
         METERS.get().computeIfAbsent(level, k -> new IdentityHashMap<>()).put(viewer,
                 new MeterRequest(new Point(pos.getX(), pos.getY(), pos.getZ()), receiver));
     }
@@ -245,6 +262,7 @@ public final class EnergyNetwork implements IEnergyNet {
 
     /** External producers and consumers call this once at the end of their server tick. */
     public static void enqueue(Level level, BlockPos pos, BlockEntity entity) {
+        if (intake != null && level instanceof ServerLevel serverLevel) checkThread(serverLevel);
         if (entity instanceof EnergyNode endpoint) {
             enqueue(level, pos, entity, endpoint);
         } else if (entity instanceof MachineEntity machine) {
@@ -257,13 +275,28 @@ public final class EnergyNetwork implements IEnergyNet {
 
     /** Several physical ports may nominate the same endpoint, e.g. reactor chambers. */
     public static void enqueue(Level level, BlockPos pos, BlockEntity entity, EnergyNode endpoint) {
-        if (!(level instanceof ServerLevel serverLevel) || entity.isRemoved()) return;
-        PENDING.get().computeIfAbsent(serverLevel, k -> new LinkedHashMap<>())
-                .put(new Point(pos.getX(), pos.getY(), pos.getZ()), new Entry(entity, endpoint));
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        if (intake != null) checkThread(serverLevel);
+        if (entity.isRemoved()) return;
+        var ports = pending(serverLevel);
+        Point position = point(pos);
+        var entry = new Entry(entity, endpoint);
+        if (ports instanceof Intake requests) requests.add(position, entry);
+        else ports.put(position, entry);
     }
 
     public static void finishTick(MinecraftServer server) {
         var pending = PENDING.get();
+        if (intake != null) {
+            try {
+                for (var ports : pending.values()) if (ports instanceof Intake requests) requests.finish();
+            } catch (RuntimeException | Error failure) {
+                for (var ports : pending.values()) if (ports instanceof Intake requests) requests.discard();
+                pending.clear();
+                METERS.get().clear();
+                throw failure;
+            }
+        }
         // Server-post also fires under /tick freeze. Neither permanent registrations
         // nor a meter request should start distribution on a paused world.
         if (!server.tickRateManager().runsNormally() && pending.values().stream().allMatch(Map::isEmpty)) return;
@@ -424,7 +457,7 @@ public final class EnergyNetwork implements IEnergyNet {
         if (level.removeBlock(pos, false)) Explosions.overload(level, pos, power);
     }
 
-    private static final class MachinePort implements EnergyNode {
+    private static final class MachinePort implements EnergyGrid.FractionalSink {
         private final MachineEntity tile;
         private final Machine machine;
         private final boolean battery, generator;
@@ -440,12 +473,19 @@ public final class EnergyNetwork implements IEnergyNet {
 
         void devices() {
             int tier = machine.tier();
-            if (battery || generator) {
-                int moved = EnergizedItem.transfer(tile.getItem(battery ? 0 : 1), tier, machine.energy(), false);
+            if (battery) {
+                double stored = StoredEnergy.total(machine.energy(), tile.storageFraction);
+                double next = StorageSlots.exchange(tile, tier, stored, machine.capacity());
+                if (next == stored) return;
+                int change = (int)next - machine.energy();
+                if (change > 0) machine.insertEu(change);
+                if (change < 0) machine.extractEu(-change);
+                tile.storageFraction = next - (int)next;
+            } else if (generator) {
+                int moved = EnergizedItem.transfer(tile.getItem(1), tier, machine.energy(), false);
                 if (moved > 0) extractEu(moved);
-            }
-            if (!generator) {
-                int moved = EnergizedItem.transfer(tile.getItem(battery ? 1 : 3), tier, demandedEu(), true);
+            } else {
+                int moved = EnergizedItem.transfer(tile.getItem(3), tier, demandedEu(), true);
                 if (moved > 0) insertEu(moved);
             }
         }
@@ -455,8 +495,20 @@ public final class EnergyNetwork implements IEnergyNet {
         @Override public boolean emitsTo(Side side) { return generator || side == front; }
         @Override public boolean acceptsFrom(Side side) { return !generator && side != front; }
         @Override public int availableEu() { return battery && (machine.energy() < 32 || !tile.storageOutput()) ? 0 : machine.energy(); }
-        @Override public int demandedEu() { return machine.capacity() - machine.energy(); }
-        @Override public void insertEu(int amount) { machine.insertEu(amount); tile.setChanged(); }
+        @Override public int demandedEu() { return StoredEnergy.room(machine.energy(), tile.storageFraction, machine.capacity()); }
+        @Override public boolean acceptsMilliEu() { return battery; }
+        @Override public void insertMilliEu(long amount) {
+            if (!battery) throw new IllegalStateException("Machine takes whole EU");
+            double next = StoredEnergy.credit(machine.energy(), tile.storageFraction, machine.capacity(), amount);
+            machine.insertEu((int)next - machine.energy());
+            tile.storageFraction = next - (int)next;
+            tile.setChanged();
+        }
+        @Override public void insertEu(int amount) {
+            if (amount > demandedEu()) throw new IllegalArgumentException("Invalid machine energy input");
+            machine.insertEu(amount);
+            tile.setChanged();
+        }
         @Override public void extractEu(int amount) { machine.extractEu(amount); tile.setChanged(); }
     }
 

@@ -1,5 +1,7 @@
 package ic2.port.devices;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.event.EventResult;
 import dev.architectury.event.events.common.BlockEvent;
 import dev.architectury.registry.registries.DeferredRegister;
@@ -22,6 +24,8 @@ import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -33,6 +37,7 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
@@ -46,6 +51,8 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 
 public final class DeviceContent {
     static RegistrySupplier<BlockEntityType<DeviceEntity>> type;
+    // Installed by the client bootstrap only. A dedicated server has no particle engine.
+    static BlockEntityTicker<DeviceEntity> padParticles;
     static RegistrySupplier<Block> fence,bricks;
     static RegistrySupplier<Item> coke;
     static RegistrySupplier<net.minecraft.server.level.TicketType> tickets;
@@ -70,9 +77,9 @@ public final class DeviceContent {
                     ? new SixSidedDevice(name) : new DeviceBlock(name));
             valid.add(block);
             items.register(name,()->name.startsWith("chargepad_")
-                    ? new PowerItem(block.get(),item(name).useBlockDescriptionPrefix(),
+                    ? new PowerItem(block.get(),item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name)),
                             StorageLayout.valueOf(name.toUpperCase(java.util.Locale.ROOT)))
-                    : new BlockItem(block.get(),item(name).useBlockDescriptionPrefix()));
+                    : new BlockItem(block.get(),item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         }
         var ticketTypes=DeferredRegister.create("ic2",Registries.TICKET_TYPE);
         tickets=ticketTypes.register("chunk_loader",()->new net.minecraft.server.level.TicketType(60,
@@ -81,7 +88,7 @@ public final class DeviceContent {
                         | net.minecraft.server.level.TicketType.FLAG_KEEP_DIMENSION_ACTIVE));
         ticketTypes.register();
         bricks=blocks.register("refractory_bricks",()->new Block(net.minecraft.world.level.block.state.BlockBehaviour.Properties.of()
-                .setId(ResourceKey.create(Registries.BLOCK,id("refractory_bricks"))).strength(2,6)));
+                .setId(ResourceKey.create(Registries.BLOCK,id("refractory_bricks"))).mapColor(MapColor.STONE).strength(2,6)));
         items.register("refractory_bricks",()->new BlockItem(bricks.get(),item("refractory_bricks").useBlockDescriptionPrefix()));
         coke=items.register("coke",()->new Item(item("coke")));
         fence=blocks.<Block>register("iron_fence",()->new MagnetFence(BlockBehaviourProps.fence()));
@@ -103,6 +110,7 @@ public final class DeviceContent {
             boolean personal=name.equals(DeviceLayout.CHEST) || name.endsWith("_o_mat");
             var properties=net.minecraft.world.level.block.state.BlockBehaviour.Properties.of()
                     .setId(ResourceKey.create(Registries.BLOCK,id(name)))
+                    .mapColor(name.startsWith("coke_kiln") ? MapColor.STONE : MapColor.METAL)
                     .strength(personal ? -1.0f : 2f,personal ? 3_600_000 : 10)
                     .pushReaction(PushReaction.IMMOVEABLE);
             if (name.equals("nuke") || name.equals("itnt"))
@@ -111,10 +119,10 @@ public final class DeviceContent {
         }
         static net.minecraft.world.level.block.state.BlockBehaviour.Properties fence() {
             return net.minecraft.world.level.block.state.BlockBehaviour.Properties.of()
-                    .setId(ResourceKey.create(Registries.BLOCK,id("iron_fence"))).strength(5,10).noOcclusion();
+                    .setId(ResourceKey.create(Registries.BLOCK,id("iron_fence"))).mapColor(MapColor.METAL).strength(5,10).noOcclusion();
         }
     }
-    static class DeviceBlock extends BaseEntityBlock {
+    static class DeviceBlock extends IndustrialMachineBlock {
         private static final VoxelShape CABINET=Block.box(1,0,1,15,16,15);
         final String name;
         DeviceBlock(String name) {
@@ -280,12 +288,22 @@ public final class DeviceContent {
     private static final class ChargepadBlock extends DownDevice {
         private static final VoxelShape PLATE=Block.box(0,0,0,16,15,16);
         ChargepadBlock(String name) { super(name); }
+        @Override protected VoxelShape getEntityInsideCollisionShape(BlockState state, BlockGetter level,
+                                                                      BlockPos pos, Entity entity) {
+            // Feet standing on the solid 15/16 plate are inside the remaining 1/16.
+            return net.minecraft.world.phys.shapes.Shapes.block();
+        }
+        @Override protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity,
+                                              InsideBlockEffectApplier effects, boolean movement) {
+            if (!level.isClientSide() && entity instanceof Player player && !player.isSpectator()
+                    && level.getBlockEntity(pos) instanceof DeviceEntity pad) pad.contact(player);
+        }
         @Override protected VoxelShape getShape(BlockState state,BlockGetter level,BlockPos pos,CollisionContext context) {
             return PLATE;
         }
         @Override protected boolean hasAnalogOutputSignal(BlockState state) { return true; }
         @Override protected int getAnalogOutputSignal(BlockState state,Level level,BlockPos pos,Direction side) {
-            return level.getBlockEntity(pos) instanceof DeviceEntity tile ? (int)(15L * tile.storedEu() / tile.capacity) : 0;
+            return level.getBlockEntity(pos) instanceof DeviceEntity tile ? StoredEnergy.comparator(tile.storedEu(), tile.padFraction, tile.capacity) : 0;
         }
         @Override protected boolean isSignalSource(BlockState state) { return true; }
         @Override protected int getSignal(BlockState state,BlockGetter level,BlockPos pos,Direction side) {
@@ -299,21 +317,24 @@ public final class DeviceContent {
         @Override protected List<ItemStack> getDrops(BlockState state,LootParams.Builder context) {
             var drops = super.getDrops(state,context);
             if (context.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof DeviceEntity tile)
-                StorageSlots.retain(drops,this,tile.storedEu());
+                StorageSlots.retain(drops,this,tile.storedEu(),tile.padFraction);
             return drops;
         }
         @Override public void setPlacedBy(Level level,BlockPos pos,BlockState state,LivingEntity by,ItemStack stack) {
             super.setPlacedBy(level,pos,state,by,stack);
             if (!level.isClientSide() && level.getBlockEntity(pos) instanceof DeviceEntity tile) {
-                int retained = StorageSlots.retained(stack,tile.capacity);
-                if (retained > 0 && tile.storedEu() == 0) tile.insertEu(retained);
+                double retained = StorageSlots.retainedExact(stack,tile.capacity);
+                if (retained > 0 && tile.storedEu() == 0 && tile.padFraction == 0) {
+                    tile.padFraction = retained - (int)retained;
+                    tile.insertEu((int)retained);
+                    tile.setChanged();
+                }
             }
         }
-        @Override public void animateTick(BlockState state,Level level,BlockPos pos,net.minecraft.util.RandomSource random) {
-            if (!state.getValue(LIT) || random.nextInt(8) != 0) return;
-            for (int i = 0; i < 20; i++)
-                level.addParticle(net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK,
-                        pos.getX()+random.nextDouble(),pos.getY()+.94+random.nextDouble(),pos.getZ()+random.nextDouble(),0,.1,0);
+        @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state,
+                                                                                BlockEntityType<T> actual) {
+            if (!level.isClientSide()) return super.getTicker(level, state, actual);
+            return padParticles == null ? null : createTickerHelper(actual, type.get(), padParticles);
         }
     }
     private DeviceContent(){}

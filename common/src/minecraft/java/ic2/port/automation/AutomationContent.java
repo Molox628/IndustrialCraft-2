@@ -1,5 +1,6 @@
 package ic2.port.automation;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import java.util.ArrayList;
@@ -18,7 +19,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -36,11 +37,12 @@ public final class AutomationContent {
 
     private static Identifier id(String name) { return Identifier.fromNamespaceAndPath("ic2", name); }
     private static BlockBehaviour.Properties props(String name) {
-        return BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(name)))
+        return BlockBehaviour.Properties.of().mapColor(MapColor.METAL)
+            .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                 .strength(2,10).pushReaction(PushReaction.IMMOVEABLE);
     }
     private static Item.Properties item(String name) {
-        return new Item.Properties().setId(ResourceKey.create(Registries.ITEM, id(name))).useBlockDescriptionPrefix();
+        return new Item.Properties().setId(ResourceKey.create(Registries.ITEM, id(name))).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name));
     }
 
     /** Distributor and regulator output faces may not be used to fill their tanks. */
@@ -71,7 +73,7 @@ public final class AutomationContent {
         types.register();
     }
 
-    static final class AutomationBlock extends BaseEntityBlock {
+    static final class AutomationBlock extends IndustrialMachineBlock {
         final Automation kind;
         AutomationBlock(Automation kind, Properties properties) {
             super(properties);
@@ -82,7 +84,10 @@ public final class AutomationContent {
             builder.add(FACING, LIT);
         }
         @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
-            return defaultBlockState().setValue(FACING, context.getNearestLookingDirection().getOpposite());
+            if (kind == Automation.SORTING_MACHINE) return defaultBlockState();
+            var look = kind == Automation.BATCH_CRAFTER
+                    ? context.getHorizontalDirection() : context.getNearestLookingDirection();
+            return defaultBlockState().setValue(FACING, look.getOpposite());
         }
         @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
             return type.get().create(pos, state);

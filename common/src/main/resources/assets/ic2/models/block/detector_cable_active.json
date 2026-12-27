@@ -2,7 +2,8 @@
   "parent": "minecraft:block/block",
   "textures": {
     "particle": "ic2:block/energy/detector_cable_active",
-    "wire": "ic2:block/energy/detector_cable_active"
+    "wire": "ic2:block/energy/detector_cable_active",
+    "ic2_axis_wire": "#wire"
   },
   "elements": [
     {
@@ -18,22 +19,22 @@
       ],
       "faces": {
         "north": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         },
         "east": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         },
         "south": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         },
         "west": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         },
         "up": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         },
         "down": {
-          "texture": "#wire"
+          "texture": "#ic2_axis_wire"
         }
       }
     }

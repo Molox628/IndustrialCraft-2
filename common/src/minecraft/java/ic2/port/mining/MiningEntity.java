@@ -1,5 +1,7 @@
 package ic2.port.mining;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.energy.EnergyGrid;
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import ic2.api.energy.EnergyNode;
 import ic2.api.item.IMiningDrill;
@@ -53,13 +55,14 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
  * Advanced: scanner 2, battery 3, upgrades 4..7, filters 9..23. Old overflow slots migrate once.
  * Pump: empty container 0, filled 1, battery 3, upgrades 4..7.
  */
-final class MiningEntity extends IndustrialInventory implements EnergyNode, FluidPort, NativeTank.Owner, ExtendedMenuDataProvider<Integer> {
+final class MiningEntity extends IndustrialInventory implements EnergyGrid.FractionalSink, FluidPort, NativeTank.Owner, ExtendedMenuDataProvider<Integer> {
     final Machine kind;
     final PumpTank tank = new PumpTank();
     private final NativeTank nativeTank;
     @Override public NativeTank nativeTank() { return nativeTank; }
     private final Mining.Work work = new Mining.Work();
     private final int tier;
+    double energyFraction;
     private int eu, delay = 2, cursor, scannedDepth, settings;
     private boolean disabled, recoverOverflow, tickingUpgrades;
     private int lastX, lastZ, speed, storage;
@@ -85,8 +88,17 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
     }
     @Override public int sinkTier() { return Math.min(5, tier + countUpgrade("ic2:transformer_upgrade")); }
     int energy() { return eu; }
+    boolean canRetainEnergy() { return !disabled && eu >= 0 && eu <= capacity(); }
     private int capacity() { return kind == PUMP ? pumpProfile.capacity() : kind.capacity; }
-    @Override public int demandedEu() { return disabled ? 0 : capacity() - eu; }
+    @Override public int demandedEu() { return disabled ? 0 : StoredEnergy.room(eu, energyFraction, capacity()); }
+    @Override public boolean acceptsMilliEu() { return kind == ADVANCED_MINER; }
+    @Override public void insertMilliEu(long amount) {
+        if (!acceptsMilliEu() || amount > demandedEu() * 1000L) throw new IllegalArgumentException();
+        double next = StoredEnergy.credit(eu, energyFraction, capacity(), amount);
+        eu = (int)next;
+        energyFraction = next - eu;
+        setChanged();
+    }
     @Override public void insertEu(int amount) {
         if (amount < 0 || amount > demandedEu()) throw new IllegalArgumentException("Invalid mining debit");
         eu += amount;
@@ -199,6 +211,7 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
             }
             case 13 -> disabled ? 1 : 0;
             case 14 -> sinkTier();
+            case 16, 17, 18, 19 -> StoredEnergy.word(energyFraction, index - 16);
             default -> throw new IndexOutOfBoundsException(index);
         };
     }
@@ -216,15 +229,30 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
                 && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
     }
 
+    private double exchange(int slot, int tier, boolean discharge) {
+        if (kind != ADVANCED_MINER) {
+            int amount = EnergizedItem.transfer(getItem(slot), tier, discharge ? demandedEu() : eu, discharge);
+            eu += discharge ? amount : -amount;
+            return amount;
+        }
+        double stored = StoredEnergy.total(eu, energyFraction);
+        double next = EnergizedItem.exchange(getItem(slot), tier, stored, capacity(), discharge);
+        if (next != stored) {
+            eu = (int)next;
+            energyFraction = next - eu;
+            setChanged();
+        }
+        return Math.abs(next - stored);
+    }
+
     static void tick(Level level, BlockPos pos, BlockState state, MiningEntity entity) {
         if (entity.disabled || !(level instanceof ServerLevel server)
                 || entity.nativeTank != null && entity.nativeTank.pending()) return;
         if (entity.recoverOverflow) entity.recoverLegacyOverflow(server);
         if (entity.kind == PUMP) entity.configurePump();
         int before = entity.eu;
-        int supplied = entity.kind == MINER && entity.getItem(3).is(Items.REDSTONE) ? 0
-                : StorageSlots.discharge(entity.getItem(3), entity.sinkTier(), entity.demandedEu());
-        entity.eu += supplied;
+        double supplied = entity.kind == MINER && entity.getItem(3).is(Items.REDSTONE) ? 0
+                : entity.exchange(3, entity.sinkTier(), true);
         if (entity.kind != PUMP) {
             Scanner scanner = Scanner.from(key(entity.getItem(2)));
             if (scanner != entity.scanner) {
@@ -233,8 +261,7 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
                 entity.work.clear();
                 entity.setChanged();
             }
-            if (scanner != Scanner.NONE) entity.eu -= EnergizedItem.transfer(entity.getItem(2),
-                    entity.kind == MINER ? 2 : entity.sinkTier(), entity.eu, false);
+            if (scanner != Scanner.NONE) entity.exchange(2, entity.kind == MINER ? 2 : entity.sinkTier(), false);
             if (entity.kind == MINER && entity.getItem(0).getItem() instanceof IMiningDrill)
                 entity.eu -= EnergizedItem.transfer(entity.getItem(0), 3, entity.eu, false);
         }
@@ -567,6 +594,7 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
         super.saveAdditional(out);
         out.putString("ic2Mining", kind.name());
         out.putInt("ic2Energy", eu);
+        StorageSlots.saveFraction(out, energyFraction);
         out.putInt("ic2Delay", delay);
         out.putInt("ic2Cursor", cursor);
         out.putInt("ic2ScannedDepth", scannedDepth);
@@ -593,6 +621,7 @@ final class MiningEntity extends IndustrialInventory implements EnergyNode, Flui
         disabled = in.getBooleanOr("ic2Disabled", false);
         try {
             eu = in.getIntOr("ic2Energy", 0);
+            energyFraction = kind == ADVANCED_MINER ? StorageSlots.readFraction(in, eu, capacity()) : 0;
             delay = in.getIntOr("ic2Delay", 2);
             cursor = in.getIntOr("ic2Cursor", 0);
             scannedDepth = in.getIntOr("ic2ScannedDepth", 0);

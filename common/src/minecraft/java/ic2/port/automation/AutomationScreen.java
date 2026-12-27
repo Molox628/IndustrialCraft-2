@@ -10,7 +10,10 @@ import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import ic2.port.client.IndustrialScreen;
+import ic2.port.client.GaugeRenderer;
+import ic2.port.logic.GaugeUnits;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.sounds.SoundManager;
 import ic2.port.transport.TankSprites;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -38,8 +41,12 @@ public final class AutomationScreen extends IndustrialScreen<AutomationMenu> {
         return Identifier.fromNamespaceAndPath("ic2","textures/gui/"+name+".png");
     }
 
-    private static Component label(String name,Object... args) {
-        return Component.translatable("gui.ic2.automation."+name,args);
+    private static Component label(String name) {
+        return Component.translatable("gui.ic2.automation."+name);
+    }
+
+    private static Component volume(String amount) {
+        return Component.literal(amount).append(Component.translatable("ic2.generic.text.mb"));
     }
 
     private AutomationScreen(AutomationMenu menu, Inventory inv, Component title) {
@@ -58,69 +65,72 @@ public final class AutomationScreen extends IndustrialScreen<AutomationMenu> {
     }
 
     private final class Control extends Button {
+        final AutomationLayout.ControlArea area;
         final int action;
         final Component initial;
         int lastDefault = -1;
 
-        Control(int id,int x,int y,int w,int h,Component message) {
-            super(leftPos+x,topPos+y,w,h,message,ignored -> send(id),DEFAULT_NARRATION);
-            action = id;
-            initial = kind.weighted() ? Component.literal("UNSWED".substring(id%6,id%6+1)) : Component.empty();
-            if (kind.weighted()) setOverrideRenderHighlightedSprite(() -> selected() || isHovered() || isFocused());
-            setTooltip(Tooltip.create(message));
+        Control(AutomationLayout.ControlArea area,Component message) {
+            super(leftPos+area.x(),topPos+area.y(),area.width(),area.height(),message,
+                    ignored -> send(area.action()),DEFAULT_NARRATION);
+            this.area = area;
+            action = area.action();
+            initial = kind.weighted() ? Component.literal("UNSWED".substring(action%6,action%6+1)) : Component.empty();
+            if (kind.weighted()) setOverrideRenderHighlightedSprite(() -> selected() || isHighlighted());
+            if (!area.direct()) setTooltip(Tooltip.create(message));
         }
 
         private boolean selected() { return menu.priority(action/6) == AutomationLayout.side(action%6); }
+        @Override protected boolean areCoordinatesInRectangle(double x,double y) {
+            return area.contains(x-leftPos,y-topPos);
+        }
         @Override protected boolean isValidClickButton(MouseButtonInfo mouse) {
-            return mouse.isLeftMouse() || mouse.isRightMouse();
+            return area.accepts(mouse.isLeftMouse() || mouse.isRightMouse());
+        }
+        @Override public void playDownSound(SoundManager manager) {
+            if (!area.direct()) super.playDownSound(manager);
         }
 
         @Override protected void extractContents(GuiGraphicsExtractor g) {
             if (kind.weighted()) {
                 extractDefaultSprite(g);
-                int color = !active ? 0xffa0a0a0 : selected() || isHovered() || isFocused() ? 0xffffffa0 : 0xffe0e0e0;
+                int color = !active ? 0xffa0a0a0 : selected() || isHighlighted() ? 0xffffffa0 : 0xffe0e0e0;
                 g.text(AutomationScreen.this.font,initial,getX()+8-AutomationScreen.this.font.width(initial)/2,
                         getY()+4,color,true);
                 // The inlet column has no click target, but still names its side on hover.
-                if (!active && getRectangle().containsPoint(g.mouseX(),g.mouseY()))
+                if (!active && areCoordinatesInRectangle(g.mouseX(),g.mouseY()))
                     g.setTooltipForNextFrame(getMessage(),g.mouseX(),g.mouseY());
             } else {
                 if (kind == SORTING_MACHINE)
                     g.blit(GuiPipeline.TEXTURED,panel,getX(),getY(),230,menu.fallback()==action?33:15,18,18,256,256);
-                if (isHovered() || isFocused()) g.fill(getX(),getY(),getX()+getWidth(),getY()+getHeight(),0x80ffffff);
+                if (isHighlighted() && (!area.direct() || !minecraft.getLastInputType().isMouse()))
+                    g.fill(getX(),getY(),getX()+getWidth(),getY()+getHeight(),0x80ffffff);
             }
         }
     }
 
-    private void control(int id,int x,int y,int w,int h,Component message) {
-        controls.add(addRenderableWidget(new Control(id,x,y,w,h,message)));
+    private Component controlLabel(int action) {
+        return switch (kind) {
+            case WEIGHTED_ITEM_DISTRIBUTOR, WEIGHTED_FLUID_DISTRIBUTOR -> label(SIDE[AutomationLayout.side(action%6)]);
+            case SORTING_MACHINE -> label(SIDE[action]);
+            case FLUID_DISTRIBUTOR -> label("mode");
+            case FLUID_REGULATOR -> {
+                if (action >= 8) yield label(action == 8 ? "tick" : "second");
+                int delta = AutomationLayout.rateDelta(action);
+                yield volume((delta>0?"+":"")+delta);
+            }
+            case BATCH_CRAFTER -> throw new IllegalStateException("No batch controls");
+        };
     }
 
     @Override protected void init() {
         super.init();
         controls.clear();
         boolean back = menu.layout.recovery();
-        if (!back) switch (kind) {
-            case WEIGHTED_ITEM_DISTRIBUTOR, WEIGHTED_FLUID_DISTRIBUTOR -> {
-                captions = List.of(label("highest"),Component.literal("↑"),label("priority"),
-                        Component.literal("↓"),label("lowest"));
-                for (int row = 0; row < 5; row++) for (int col = 0; col < 6; col++)
-                    control(row*6+col,63+18*col,17+18*row,16,16,label(SIDE[AutomationLayout.side(col)]));
-            }
-            case SORTING_MACHINE -> {
-                for (int side = 0; side < 6; side++) control(side,42,18+side*20,18,18,label(SIDE[side]));
-            }
-            case FLUID_DISTRIBUTOR -> control(0,117,58,19,9,label("mode"));
-            case FLUID_REGULATOR -> {
-                for (int i = 0; i < 8; i++) {
-                    int delta = AutomationLayout.rateDelta(i);
-                    control(i,102+10*(i%4),i<4?44:68,9,9,label("unit",(delta>0?"+":"")+delta));
-                }
-                control(8,151,44,11,9,label("tick"));
-                control(9,151,68,11,9,label("second"));
-            }
-            default -> {}
-        }
+        if (!back && kind.weighted()) captions = List.of(label("highest"),Component.literal("↑"),label("priority"),
+                Component.literal("↓"),label("lowest"));
+        for (var area : menu.layout.controls())
+            controls.add(addRenderableWidget(new Control(area,controlLabel(area.action()))));
         int x = back ? 5 : switch (kind) {
             case BATCH_CRAFTER -> 126;
             case SORTING_MACHINE -> 24;
@@ -182,7 +192,7 @@ public final class AutomationScreen extends IndustrialScreen<AutomationMenu> {
             g.text(font,label("mode"),112,47,0xff57c4da,false);
             fit(g,label(menu.mode()?"concentrate":"distribute"),95,71,64,0xff57c4da);
         } else if (kind == FLUID_REGULATOR) {
-            g.text(font,label("unit",menu.rate()),105,57,0xff20eb3e,false);
+            g.text(font,volume(Integer.toString(menu.rate())),105,57,0xff20eb3e,false);
             g.text(font,label(menu.mode()?"tick":"second"),145,57,0xff20eb3e,false);
         }
     }
@@ -194,12 +204,16 @@ public final class AutomationScreen extends IndustrialScreen<AutomationMenu> {
         return isHovering(x,y,w,h,g.mouseX(),g.mouseY());
     }
 
+    private boolean gaugeHover(GuiGraphicsExtractor g,int x,int y,int w,int h) {
+        int dx = g.mouseX() - leftPos - x, dy = g.mouseY() - topPos - y;
+        return dx >= 0 && dx <= w && dy >= 0 && dy <= h;
+    }
+
     private void bolt(GuiGraphicsExtractor g,int x,int y) {
-        int filled = Math.clamp(Math.round(13.0*menu.energy()/Math.max(1,menu.capacity())),0,13);
         area(g,x-4,y-1,96,64,16,16);
-        if (filled > 0) area(g,x,y+13-filled,116,78-filled,7,filled);
-        if (hover(g,x-4,y-1,16,16)) g.setTooltipForNextFrame(
-                Component.literal(menu.energy()+" / "+menu.capacity()+" EU"),g.mouseX(),g.mouseY());
+        GaugeRenderer.fill(g,COMMON,leftPos+x,topPos+y,116,65,7,13,menu.energy(),menu.capacity(),true);
+        if (gaugeHover(g,x,y,7,13)) g.setTooltipForNextFrame(
+                Component.literal(GaugeUnits.energy(menu.energy(),menu.capacity())),g.mouseX(),g.mouseY());
     }
 
     private void liquid(GuiGraphicsExtractor g,int x,int y,int w,int h,boolean frame) {
@@ -210,9 +224,9 @@ public final class AutomationScreen extends IndustrialScreen<AutomationMenu> {
             TankSprites.drawColumn(g,fluid,amount,leftPos+x,topPos+y+h,w,h*Math.clamp((float)amount/kind.tank,0f,1f));
         }
         if (frame && amount > 0) area(g,x-4,y-4,38,100,20,55);
-        if (hover(g,x,y,w,h)) {
+        if (frame ? gaugeHover(g,x-4,y-4,20,55) : gaugeHover(g,x,y,w,h)) {
             Component tip = TankItem.describe(fluid,amount,kind.tank).getFirst();
-            if (amount > 0) tip = tip.copy().append(": ").append(label("unit",amount));
+            if (amount > 0) tip = tip.copy().append(": ").append(volume(amount+" "));
             g.setTooltipForNextFrame(tip,g.mouseX(),g.mouseY());
         }
     }

@@ -21,7 +21,13 @@
       "faces": {
         "north": {
           "texture": "#wall",
-          "tintindex": 1
+          "tintindex": 1,
+          "uv": [
+            0.016,
+            3.01,
+            15.984,
+            12.99
+          ]
         },
         "east": {
           "texture": "#end",

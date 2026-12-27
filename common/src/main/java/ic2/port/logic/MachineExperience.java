@@ -12,9 +12,11 @@ final class MachineExperience {
         stored = amount;
     }
 
-    void smelt(Recipes.Stack product) {
+    void smelt(Recipes.Recipe recipe) {
+        var product = recipe.outputs().getFirst();
         // The metadata in 1.12.2 is a float. Only the running total uses double precision.
-        stored += perItem(product.id()) * product.count();
+        float rate = recipe.smeltingXp() < 0 ? perItem(product.id()) : recipe.smeltingXp();
+        stored = Math.min(Integer.MAX_VALUE, stored + rate * product.count());
     }
 
     int collect() {

@@ -4,6 +4,7 @@ import dev.architectury.event.events.common.CommandRegistrationEvent;
 import ic2.port.logic.Recipes;
 import java.util.List;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -12,10 +13,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
+import net.minecraft.world.item.crafting.display.SlotDisplay;
 
 final class RecipePolicyProbe {
     private static RecipeManager last;
@@ -70,6 +73,7 @@ final class RecipePolicyProbe {
     }
 
     static void verifyCircuits(ServerLevel world,RecipeManager recipes,boolean strict) {
+        verifySmelting(world,recipes,strict);
         var keys=java.util.Set.of("nuke","progression/small_iron_dust_hidden","progression/small_iron_dust_hidden_reverse",
                 "vanilla_bucket","vanilla_glowstone_dust","vanilla_gunpowder","vanilla_piston",
                 "vanilla_rail","vanilla_torch","progression/industrial_diamond_exchange","vanilla_sticky_piston");
@@ -102,6 +106,50 @@ final class RecipePolicyProbe {
                     lapis,circuit,lapis,lapis,stack("ic2:energy_crystal"),lapis,lapis,circuit,lapis);
     }
 
+    static void verifySmelting(ServerLevel world,RecipeManager recipes,boolean enabled) {
+        var allowed = recipes.getSynchronizedItemProperties().get(ic2.port.config.RecipeSettings.FURNACE_INPUT);
+        if (allowed == null || !allowed.test(new ItemStack(Items.AMETHYST_SHARD))
+                || allowed.test(new ItemStack(Items.PRISMARINE_SHARD)))
+            throw new AssertionError("Wrong synchronized industrial furnace inputs");
+        var product = enabled ? "ic2:tin_ingot" : "minecraft:brick";
+        for (boolean marked : List.of(false,true)) {
+            var input = new SingleRecipeInput(new ItemStack(marked ? Items.PRISMARINE_SHARD : Items.AMETHYST_SHARD));
+            var holder = recipes.getRecipeFor(RecipeType.SMELTING,input,world).orElseThrow();
+            var recipe = holder.value();
+            var output = recipe.assemble(input);
+            var item = stack(marked ? "minecraft:brick" : product).getItem();
+            if (!output.is(item) || output.getCount()!=3 || recipe.cookingTime()!=73 || recipe.experience()!=.625f
+                    || !recipe.group().equals("ic2test") || recipes.byKey(holder.id()).orElseThrow().value()!=recipe
+                    || recipes.getLearnableRecipes().stream().noneMatch(entry -> entry.value()==recipe))
+                throw new AssertionError("Smelting result, timing, XP or lookup "+holder.id()+" "+output);
+            if (marked && output.getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY).copyTag().getIntOr("marker",0)!=1)
+                throw new AssertionError("Lost custom smelting component");
+            var displays = new java.util.ArrayList<net.minecraft.world.item.crafting.display.RecipeDisplayEntry>();
+            recipes.listDisplaysForRecipe(holder.id(),displays::add);
+            if (displays.size()!=1 || !(displays.getFirst().display().result() instanceof SlotDisplay.ItemStackSlotDisplay result)
+                    || result.stack().item().value()!=item || result.stack().count()!=3)
+                throw new AssertionError("Stale smelting recipe book entry "+holder.id());
+        }
+        for (String furnace : List.of("electric_furnace","iron_furnace")) {
+            var imported = Recipes.find(furnace,0,"minecraft:amethyst_shard","");
+            if (imported == null || !imported.outputs().equals(List.of(new Recipes.Stack(product,3)))
+                    || imported.smeltingXp() != .625f || !Recipes.all().contains(imported))
+                throw new AssertionError("Missing or stale datapack smelting recipe " + furnace);
+            if (Recipes.find(furnace,0,"minecraft:prismarine_shard") != null)
+                throw new AssertionError("Machine would lose custom smelting components");
+        }
+        var iron = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+        if (!recipes.getRecipeFor(RecipeType.SMELTING,iron,world).orElseThrow().value().assemble(iron).is(Items.IRON_INGOT))
+            throw new AssertionError("A broad tag replaced the wrong material");
+        var expected = new Recipes.Stack(product,1);
+        for (var name : List.of("electric_furnace","iron_furnace"))
+            if (!Recipes.find(name,0,"minecraft:clay_ball").outputs().equals(List.of(expected)))
+                throw new AssertionError("Wrong smelting product in "+name);
+        if (Recipes.all().stream().noneMatch(r -> r.machine().equals("electric_furnace")
+                && r.input().id().equals("minecraft:clay_ball") && r.outputs().equals(List.of(expected))))
+            throw new AssertionError("Stale machine recipe list");
+    }
+
     static void byKey(RecipeManager recipes,String id,boolean enabled) {
         var key=ResourceKey.create(Registries.RECIPE,Identifier.parse(id));
         if (recipes.byKey(key).isPresent()!=enabled) throw new AssertionError("lookup "+id+" expected "+enabled);
@@ -112,6 +160,13 @@ final class RecipePolicyProbe {
     }
 
     static void verify(ServerLevel world,RecipeManager recipes) {
+        var smelt = Recipes.find("electric_furnace",0,"minecraft:flint");
+        if (smelt == null || smelt.smeltingXp() != .125f || !smelt.outputs().equals(List.of(new Recipes.Stack("ic2:tin_ingot",1))))
+            throw new AssertionError("Lost furnace.ini XP after material conversion");
+        var local = Recipes.find("extractor",0,"minecraft:paper");
+        if (local == null || local.input().count() != 2 || !local.outputs().equals(List.of(new Recipes.Stack("minecraft:feather",3)))
+                || Recipes.find("extractor",0,"ic2:resin") != null)
+            throw new AssertionError("config/ic2/extractor.ini did not replace the original table");
         var uu = new ic2.port.logic.UuIndex();
         uu.resolve();
         for (var id: List.of("ic2:coin","ic2:slag","ic2:generator","ic2:macerator","minecraft:ender_chest"))

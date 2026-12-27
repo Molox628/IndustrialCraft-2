@@ -5,6 +5,14 @@ import static ic2.port.devices.SafeDoor.Sound.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class SafeDoorTest {
+    @Test void firstHalfTickPreservesTheOriginalRoundingOrder() {
+        var door=new SafeDoor();
+        door.tick(true);
+        assertEquals(-.0112457275f,door.angle(.5f));
+        door.tick(false);
+        assertEquals(-.0112457275f,door.angle(.5f));
+    }
+
     @Test void tenStepsOneOpeningAndOneLatch() {
         var door=new SafeDoor();
         assertEquals(NONE,door.tick(false));

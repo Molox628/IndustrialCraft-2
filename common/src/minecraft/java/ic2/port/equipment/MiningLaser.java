@@ -42,7 +42,7 @@ public final class MiningLaser {
         if (Controls.mode(player)) {
             if (!player.level().isClientSide()) {
                 ChargedGear.mode(stack, mode.next().ordinal());
-                player.sendOverlayMessage(Component.translatable("ic2.hud.mode", setting(stack)));
+                player.sendSystemMessage(Component.translatable("ic2.hud.mode", setting(stack)));
             }
             return InteractionResult.SUCCESS;
         }
@@ -76,7 +76,7 @@ public final class MiningLaser {
         if (!(player instanceof ServerPlayer server) || !ChargedGear.useCharge(stack, mode.cost, player))
             return InteractionResult.FAIL;
         if (LaserLauncher.launch(server, stack, mode, aim))
-            AudioContent.laser(server.level(), player.blockPosition(), mode.ordinal());
+            AudioContent.laser(server, mode.ordinal());
         return InteractionResult.SUCCESS;
     }
     private MiningLaser() {}

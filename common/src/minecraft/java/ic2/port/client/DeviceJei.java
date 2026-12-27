@@ -137,9 +137,9 @@ record DeviceJei(String machine,ItemStack catalyst,IDrawable icon,long bucket) i
     static final class Links implements IGuiContainerHandler<DeviceScreen> {
         @Override public Collection<IGuiClickableArea> getGuiClickableAreas(DeviceScreen panel,double x,double y) {
             return switch (panel.getMenu().layout.name()) {
-                case ELECTROLYZER -> List.of(IGuiClickableArea.createBasic(39,36,96,23,type(ELECTROLYZER)));
-                case EXCHANGER -> List.of(IGuiClickableArea.createBasic(20,28,138,13,type(EXCHANGER)));
-                case KILN -> List.of(IGuiClickableArea.createBasic(71,35,16,16,type(KILN),RecipeTypes.SMELTING));
+                case ELECTROLYZER -> List.of(RecipeButtonArea.button(39,36,96,23,type(ELECTROLYZER)));
+                case EXCHANGER -> List.of(RecipeButtonArea.shortcut(20,28,138,13,type(EXCHANGER)));
+                case KILN -> List.of(RecipeButtonArea.button(71,35,16,16,RecipeTypes.SMELTING));
                 default -> List.of();
             };
         }

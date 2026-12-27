@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 public final class RotorContent {
@@ -33,6 +34,7 @@ public final class RotorContent {
     }
     private static Supplier<Block> gearbox(String name) {
         var block = BLOCKS.<Block>register(name, () -> new RotorBlock(BlockBehaviour.Properties.of()
+                .mapColor(MapColor.METAL)
                 .setId(ResourceKey.create(Registries.BLOCK, id(name))).strength(2f, 10f)
                 .sound(BlockSoundSets.METAL).pushReaction(PushReaction.IMMOVEABLE)));
         ITEMS.register(name, () -> new BlockItem(block.get(), properties(name).useBlockDescriptionPrefix()));
@@ -61,7 +63,7 @@ public final class RotorContent {
         @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
                                               Consumer<Component> tooltip, TooltipFlag flag) {
             tooltip.accept(Component.translatable("rotor.ic2.wind.info", rotor.min, rotor.max));
-            tooltip.accept(Component.literal("Ø " + rotor.diameter + " · " + (int)(rotor.efficiency * 100)
+            if (flag.isAdvanced()) tooltip.accept(Component.literal("Ø " + rotor.diameter + " · " + (int)(rotor.efficiency * 100)
                     + "% · " + (rotor.durability - stack.getDamageValue()) + " / " + rotor.durability));
         }
     }

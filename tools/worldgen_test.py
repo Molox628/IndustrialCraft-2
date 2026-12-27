@@ -16,6 +16,8 @@ from server_test import PROJECT, DEPS, Console, prepare
 
 SOURCE = Path(__file__).resolve().parent
 BIOMES = ("normal","forest","swamp","jungle","taiga","plains")
+GROVES = {"grove_swamp":"rubber_swamps", "grove_forest":"rubber_forests",
+          "grove_cold":"rubber_forests", "grove_snow":"rubber_forests"}
 
 
 def install(home, target, java):
@@ -46,9 +48,19 @@ public final class Entry {
         with ZipFile(DEPS/"minecraft-merged.jar") as vanilla:
             preset=json.loads(vanilla.read("data/minecraft/worldgen/world_preset/single_biome_surface.json"))
             empty=json.loads(vanilla.read("data/minecraft/worldgen/biome/plains.json"))
+            cold=json.loads(vanilla.read("data/minecraft/worldgen/biome/snowy_taiga.json"))
         empty.update(features=[],carvers=[])
-        jar.writestr("data/ic2_world_probe/worldgen/biome/stone.json",json.dumps(empty))
-        jar.writestr("data/minecraft/tags/worldgen/biome/is_overworld.json",json.dumps({"values":["ic2_world_probe:stone"]}))
+        cold.update(features=[[f for f in step if f=="minecraft:freeze_top_layer"] for step in cold["features"]],carvers=[])
+        if sum(map(len,cold["features"]))!=1:
+            raise AssertionError("Expected one vanilla snow feature")
+        for name in ("stone",*GROVES):
+            settings=cold if name=="grove_snow" else dict(cold,features=[]) if name=="grove_cold" else empty
+            jar.writestr(f"data/ic2_world_probe/worldgen/biome/{name}.json",json.dumps(settings))
+        jar.writestr("data/minecraft/tags/worldgen/biome/is_overworld.json",
+                     json.dumps({"values":["ic2_world_probe:"+name for name in ("stone",*GROVES)]}))
+        for tag in dict.fromkeys(GROVES.values()):
+            jar.writestr(f"data/ic2/tags/worldgen/biome/{tag}.json",
+                         json.dumps({"values":["ic2_world_probe:"+name for name,t in GROVES.items() if t==tag]}))
         for biome in BIOMES[1:]:
             preset["dimensions"]["minecraft:overworld"]["generator"]["biome_source"]["biome"]="minecraft:"+biome
             jar.writestr(f"data/ic2_world_probe/worldgen/world_preset/{biome}.json",json.dumps(preset))
@@ -119,10 +131,13 @@ def properties(home, biome, seed, radius):
     conf = [line for line in path.read_text().splitlines()
             if not line.startswith(("generator-settings=", "level-type=", "level-seed="))]
     conf += [f"level-seed={seed}", "max-tick-time=180000", "spawn-protection=0"]
-    if biome == "stone":
-        profile = {"biome":"ic2_world_probe:stone", "features":True, "lakes":False,
+    if biome=="stone" or biome in GROVES:
+        profile = {"biome":"ic2_world_probe:"+biome, "features":True, "lakes":False,
                    "layers":[{"block":"minecraft:air","height":64},{"block":"minecraft:stone","height":63}],
                    "structure_overrides":[]}
+        if biome in GROVES:
+            profile["layers"].append({"block":"minecraft:grass_block","height":1})
+            (home/"grove.scratch").touch()
         conf.extend(["level-type=minecraft:flat", "generator-settings="+json.dumps(profile)])
     elif biome == "normal":
         conf.append("level-type=minecraft:normal")
@@ -142,7 +157,7 @@ def observations(path, radius, biome):
     heights = {int(row["x"]):row for row in rows if row["type"] == "height"}
     if len(chunks) != (radius*2+1)**2 or len({(r["x"],r["z"]) for r in chunks}) != len(chunks):
         raise AssertionError("Missing or duplicate chunks")
-    expected = "ic2_world_probe:stone" if biome == "stone" else "minecraft:"+biome
+    expected = ("ic2_world_probe:" if biome=="stone" or biome in GROVES else "minecraft:")+biome
     if biome not in ("normal","mixed") and {r["biome"] for r in chunks} != {expected}:
         raise AssertionError("Incorrect server preset")
     totals = {k:sum(int(r[k]) for r in chunks) for k in list(chunks[0])[4:]}
@@ -181,6 +196,20 @@ minHeight=45
 maxHeight=51
 """,
 }
+# Forge's 63 layers of stone + 1 layer of grass report sea level 64. FlatLevelSource
+# in 26.4 reports -63 irrespective of depth. Reproduce (64+1)/64 and floor each band.
+for grove in GROVES:
+    INI[grove]="""[worldgen]
+normalizeHeight=false
+oreDensityFactor=1.015625
+[worldgen / copper]
+additional=true
+maxHeight=69
+[worldgen / lead]
+maxHeight=65
+[worldgen / uranium]
+maxHeight=65
+"""
 
 
 def validate(path, biome, seed, radius, profile):
@@ -201,8 +230,23 @@ def validate(path, biome, seed, radius, profile):
                 raise AssertionError("Unexpected elevation: "+name)
         if biome=="plains" and totals["rubber_wood"]:
             raise AssertionError("Rubber tree in a plains-only world")
-        if seed==42 and radius==6 and biome in ("forest","swamp","mixed","normal") and totals["wet"]==0:
+        if seed==42 and radius==6 and biome in ("forest","swamp","mixed","normal","grove_swamp","grove_forest") and totals["wet"]==0:
             raise AssertionError("No usable resin holes")
+        if biome=="grove_snow":
+            samples=path.with_name(path.stem+"-resources.tsv").read_text().splitlines()
+            snow=sum(row.endswith("\tsnow") for row in samples)
+            print("Snow layers",snow,"trunks",totals["rubber_wood"],flush=True)
+            if snow!=(16*(radius*2+1))**2 or totals["rubber_wood"] or any(row.endswith("\tleaves") for row in samples):
+                raise AssertionError("Natural rubber trees must not displace a pending snow layer")
+        if seed==42 and radius==6 and biome in ("grove_forest","grove_cold"):
+            # Measured in Forge 1.12.2, 63 layers of stone and one grass layer, no snow feature.
+            if (totals["trees"],totals["rubber_wood"],totals["wet"])!=(16,97,22):
+                raise AssertionError("Uncovered forest or cold taiga ground differs from Forge")
+        if biome in GROVES:
+            if any(int(r["trees"]) for y,r in heights.items() if y!=64):
+                raise AssertionError("A rubber tree did not start above the flat grass surface")
+            if any(int(r["rubber_wood"]) for y,r in heights.items() if not 64<=y<=71):
+                raise AssertionError("Rubber trunk outside the original growth range")
         reference = SOURCE/"legacy"/f"worldgen-{biome}-{seed}.tsv"
         if radius==6 and reference.is_file():
             # Forge's CUSTOMIZED fixedBiome still adds edges and hills.
@@ -269,6 +313,8 @@ def observe(target, java, profile, seed, radius, report, artifact, scrap=False, 
                     print(*row.values(),flush=True)
         if biome=="mixed":
             shutil.copyfile(home/"mixed.tsv",report/f"{stem}-mixed.tsv")
+        if biome in GROVES:
+            shutil.copyfile(home/"resources.tsv",report/f"{stem}-resources.tsv")
     report_row(report,stem,validate(tsv,biome,seed,radius,profile))
 
 
@@ -325,7 +371,7 @@ def main():
     parser.add_argument("target",choices=("fabric","neoforge","both"))
     parser.add_argument("--accept-eula",action="store_true",required=True,
                         help="Accept https://www.minecraft.net/eula for the disposable servers")
-    parser.add_argument("--biome",action="append",choices=(*BIOMES,"stone","mixed","disabled","narrow"))
+    parser.add_argument("--biome",action="append",choices=(*BIOMES,*GROVES,"stone","mixed","disabled","narrow"))
     parser.add_argument("--late",action="store_true",help="Run the closed-inventory reactor and replication scenario")
     parser.add_argument("--quantum",action="store_true",help="Extend --workshop to all four quantum armor recipes")
     parser.add_argument("--workshop",action="store_true",help="Extend --late with wiring, alternate materials and equipment")

@@ -2,6 +2,7 @@ package ic2.port.logic;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +18,43 @@ final class MachineExperienceTest {
         public String item(int slot) { return names[slot]; }
         public int count(int slot) { return counts[slot]; }
         public void set(int slot,String item,int amount) { names[slot] = item; counts[slot] = amount; }
+    }
+
+    @Test void externalSmeltingIsAtomicAndPaysOnlyForCompletedBatches() {
+        var input = new Recipes.Stack("probe:shard",1);
+        var result = new Recipes.Stack("minecraft:brick",3);
+        var recipe = new Recipes.Recipe("electric_furnace",0,input,null,List.of(result),0,.625f);
+        var conflicting = new Recipes.Recipe("electric_furnace",0,input,null,List.of(input),0,0);
+        var furnace = new Machine("electric_furnace");
+        var slots = new Slots();
+        slots.set(0,input.id(),2);
+        slots.set(1,result.id(),62);
+        try {
+            Recipes.bindSmelting(Map.of(),List.of(recipe,recipe));
+            assertEquals(recipe,Recipes.find("iron_furnace",0,input.id(),""));
+            assertEquals(1,Recipes.all().stream().filter(recipe::equals).count());
+            furnace.restore(3,0,99);
+            furnace.tick(slots);
+            assertEquals(3,furnace.energy());
+            assertEquals(2,slots.count(0));
+            assertEquals(62,slots.count(1));
+            assertEquals(0,furnace.experience());
+            slots.set(1,result.id(),61);
+            furnace.restore(3,0,99);
+            furnace.tick(slots);
+            assertEquals(0,furnace.energy());
+            assertEquals(1,slots.count(0));
+            assertEquals(64,slots.count(1));
+            assertEquals(1.875,furnace.experience());
+            Recipes.bindSmelting(Map.of(),List.of(recipe,conflicting));
+            assertNull(Recipes.find("electric_furnace",0,input.id()));
+            Recipes.bindSmelting(Map.of(),List.of(conflicting));
+            assertEquals(conflicting,Recipes.find("electric_furnace",0,input.id()));
+        } finally {
+            Recipes.bindSmelting(Map.of());
+        }
+        assertNull(Recipes.find("iron_furnace",0,input.id()));
+        assertFalse(Recipes.all().contains(recipe));
     }
 
     @ic2.port.assets.RequiresImport

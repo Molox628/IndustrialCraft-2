@@ -17,6 +17,7 @@ import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.properties.BlockSetType;
+import net.minecraft.world.level.material.MapColor;
 
 public final class Progression {
     static Identifier id(String name) { return Identifier.fromNamespaceAndPath("ic2", name); }
@@ -61,8 +62,8 @@ public final class Progression {
                 .attributes(ExperimentalArmor.modifiers(ArmorType.CHESTPLATE.getSlot())),false));
         for (String name : List.of("resin_sheet","rubber_sheet","wool_sheet","wood_scaffold","reinforced_wood_scaffold","reinforced_door")) {
             var holder = blocks.register(name, () -> switch (name) {
-                case "wood_scaffold", "reinforced_wood_scaffold" -> new ScaffoldBlock(block(name),false,name.startsWith("reinforced_"));
-                case "reinforced_door" -> new ReinforcedDoor(block(name).strength(50,90).requiresCorrectToolForDrops().noOcclusion());
+                case "wood_scaffold", "reinforced_wood_scaffold" -> new ScaffoldBlock(block(name).mapColor(MapColor.WOOD).ignitedByLava(),false,name.startsWith("reinforced_"));
+                case "reinforced_door" -> new ReinforcedDoor(block(name).mapColor(MapColor.METAL).strength(50,90).requiresCorrectToolForDrops().noOcclusion());
                 default -> new SheetBlock(block(name).noOcclusion(),name);
             });
             items.register(name, () -> name.equals("reinforced_door")

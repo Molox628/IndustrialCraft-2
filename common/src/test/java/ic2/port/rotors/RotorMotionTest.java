@@ -11,6 +11,117 @@ import static ic2.port.rotors.Rotor.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RotorMotionTest {
+    @Test void visualPhaseFollowsRealElapsedTimeWithoutChangingTheServerClock() {
+        var clock = new RotorMotion.VisualClock();
+        var mill = RotorMotion.mill(100, 345, 20);
+        assertEquals(345, clock.draw(mill, 100, 0, 1000));
+        assertEquals(355, clock.draw(mill, 100, 0, 1025));
+        assertEquals(5, clock.draw(mill, 100, 0, 1050));
+        assertEquals(5, clock.draw(mill, 200, .9f, 1050));
+        assertEquals(5, clock.draw(mill, 200, .9f, 2850));
+        var stopped = mill.updateMill(false, 0, 202);
+        assertEquals(5, clock.draw(stopped, 202, 0, 3000));
+        assertEquals(5, clock.draw(stopped, 202, 0, 4000));
+        assertEquals(25, clock.draw(mill, 202, .5f, 4050));
+        assertEquals(345, mill.angleAt(100, 0));
+        var reverse = new RotorMotion(IRON, 7, 0, 0, -5);
+        assertEquals(20, clock.draw(reverse, 202, .5f, 4100));
+        assertEquals(-10, new RotorMotion.VisualClock().draw(reverse, 2, 0, 4100));
+    }
+
+    @Test void firstFrameUsesTheOriginalEpochOnlyOnce() {
+        var clock = new RotorMotion.VisualClock(false, 1_800_000_000_000L);
+        var mill = RotorMotion.mill(100, 345, 20);
+        assertEquals(88f, clock.draw(mill, 100, 0, 1000));
+        assertEquals(108f, clock.draw(mill, 100, 0, 1050));
+        assertEquals(108f, clock.draw(mill, 999, .75f, 1050));
+        assertEquals(345f, mill.angleAt(100, 0));
+        assertEquals(192f, new RotorMotion.VisualClock(false, 1_700_000_000_000L).draw(mill, 100, 0, 0));
+        var stopped = RotorMotion.mill(100, 345, 0);
+        var idle = new RotorMotion.VisualClock(false, 1_800_000_000_000L);
+        assertEquals(0f, idle.draw(stopped, 100, 0, 0));
+        assertEquals(20f, idle.draw(mill, 101, 0, 50));
+        assertEquals(20f, idle.draw(stopped, 102, 0, 100));
+        assertEquals(40f, idle.draw(mill, 103, 0, 150));
+        assertEquals(120f, idle.draw(mill, 143, 0, 2150));
+        assertEquals(345f, new RotorMotion.VisualClock().draw(stopped, 100, 0, 0));
+    }
+
+    @Test void eachRotorUsesItsOwnFloatMultiplicationOrder() {
+        long epoch = 1_800_000_000_000L;
+        var mill = RotorMotion.mill(100, 123, 0).updateMill(false, 5, 100);
+        var clock = new RotorMotion.VisualClock(false, epoch);
+        assertEquals(272f, clock.draw(mill, 100, 0, 0));
+        assertEquals(276f, clock.draw(mill, 100, 0, 50));
+        var wind = RotorMotion.restore(IRON, false, 7, 100, 123, 25);
+        clock = new RotorMotion.VisualClock(false, epoch);
+        assertEquals(200f, clock.draw(wind, 100, 0, 0));
+        assertEquals(225f, clock.draw(wind, 100, 0, 50));
+        var river = RotorMotion.restore(IRON, true, IRON.diameter(RIVER), 100, 123, -2);
+        clock = new RotorMotion.VisualClock(true, epoch);
+        assertEquals(-136f, clock.draw(river, 100, 0, 1000));
+        assertEquals(-138f, clock.draw(river, 100, 0, 1050));
+        var ocean = RotorMotion.restore(IRON, true, IRON.diameter, 100, 123, 5);
+        clock = new RotorMotion.VisualClock(true, epoch);
+        assertEquals(112f, clock.draw(ocean, 100, 0, 20));
+        assertEquals(117f, clock.draw(ocean, 100, 0, 70));
+    }
+
+    @Test void ambiguousWindRateRetainsSynchronizedPhase() {
+        var clock = new RotorMotion.VisualClock(false, 1_800_000_000_000L);
+        var wind = RotorMotion.restore(IRON, false, 7, 100, 123, 16.5f);
+        assertEquals(123f, clock.draw(wind, 100, 0, 0));
+        assertEquals(139.5f, clock.draw(wind, 101, 0, 50));
+    }
+
+    @Test void ambiguousOceanRatesShareOnlyTheFirstPhaseAtThisEpoch() {
+        var ocean = RotorMotion.restore(IRON, true, IRON.diameter, 100, 123, -4.7999997f);
+        var clock = new RotorMotion.VisualClock(true, 1_800_000_131_072L);
+        assertEquals(-0f, clock.draw(ocean, 100, 0, 0));
+        assertEquals(50f * (ocean.speed() / 50f), clock.draw(ocean, 101, 0, 50));
+    }
+
+    @Test void exactRatesDisambiguateEqualSpeedsWithoutChangingTheTrajectory() {
+        var wind = RotorMotion.restore(IRON, false, IRON.diameter, 42, 123, 16.5f);
+        float high = .33f, low = Math.nextDown(high);
+        assertEquals(16.5f, high * 50f);
+        assertEquals(16.5f, low * 50f);
+        assertSame(wind, wind.update(IRON, IRON.diameter, low * 50f, 43));
+        var clock = new RotorMotion.VisualClock(false, 1_800_000_000_000L);
+        assertEquals(16f, clock.draw(wind, 42, 0, 0, high));
+        assertEquals(16f + 17f * low, clock.draw(wind, 43, 0, 17, low));
+        assertEquals(0f, new RotorMotion.VisualClock(false, 1_800_000_000_000L).draw(wind, 42, 0, 0, low));
+        assertEquals(123f, wind.angleAt(42, 0));
+    }
+
+    @Test void missingOrInvalidRatesRetainTheOldServerFallback() {
+        var wind = RotorMotion.restore(IRON, false, IRON.diameter, 42, 123, 16.5f);
+        for (float bad : new float[]{0, -0f, -.33f, .34f, 3f, Float.NaN, Float.NEGATIVE_INFINITY}) {
+            assertEquals(0f, wind.checkedRate(false, bad));
+            var clock = new RotorMotion.VisualClock(false, 1_800_000_000_000L);
+            assertEquals(123f, clock.draw(wind, 42, 0, 0, bad));
+            // An already visible rotor must not jump to a new initial phase after the first sample.
+            assertEquals(139.5f, clock.draw(wind, 43, 0, 50, .33f));
+        }
+        assertEquals(0f, RotorMotion.EMPTY.checkedRate(false, .33f));
+        assertEquals(0f, RotorMotion.mill(42, 0, 20).checkedRate(false, .4f));
+        assertEquals(0f, wind.update(IRON, IRON.diameter, 0, 43).checkedRate(false, .33f));
+    }
+
+    @Test void exactWaterRateRetainsDirectionAndTheOrderOfFloatOperations() {
+        var clock = new RotorMotion.VisualClock(true, 1_800_000_131_072L);
+        var ocean = RotorMotion.restore(IRON, true, IRON.diameter, 42, 123, -4.7999997f);
+        assertEquals(-.96f, ocean.checkedRate(true, -.96f));
+        assertEquals(0f, ocean.checkedRate(true, .96f));
+        assertEquals(-0f, clock.draw(ocean, 42, 0, 0, -.96f));
+        assertEquals(-4.8f, clock.draw(ocean, 43, 0, 50, -.96f));
+        var reversed = ocean.update(IRON, IRON.diameter, 4.7999997f, 44);
+        assertEquals(0f, clock.draw(reversed, 44, 0, 100, .96f));
+        var river = RotorMotion.restore(IRON, true, IRON.diameter(RIVER), 42, 123, -4.7999997f);
+        assertEquals(-.96f, river.checkedRate(true, -.96f));
+        assertEquals(0f, river.checkedRate(true, Math.nextUp(-.96f)));
+    }
+
     @Test void fixedIronBladesUseWindOrWatermillSpeedsAndRetainPhase() {
         var idle=RotorMotion.mill(0,0,0);
         assertEquals(IRON,idle.rotor());

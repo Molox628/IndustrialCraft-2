@@ -12,6 +12,8 @@ import ic2.port.transport.Upgrades;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Items;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -32,6 +34,7 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
     private final int capacity, required, baseTier, output;
     private int eu, scrap, consumed, progress, pattern;
     private boolean paused;
+    private int clientScrapTicks;
 
     LegacyEntity(BlockPos pos, BlockState state) {
         super(LegacyContent.type.get(), pos, state, kind(state) == BENCH ? 3 : 1);
@@ -51,6 +54,7 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
 
     @Override public boolean canPlaceItem(int slot, ItemStack item) {
         if (kind == TERMINAL) return slot == 0 && key(item).equals("ic2:remote_interface_upgrade");
+        if (slot == 3 && EnergizedItem.drainedWhole(item, sinkTier())) return false;
         return MatterMenu.accepts(kind.name,slot,item,sinkTier(),pattern);
     }
 
@@ -63,7 +67,7 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
     @Override public boolean canTakeItemThroughFace(int slot, ItemStack item, Direction face) {
         if (kind == TERMINAL) return false;
         if (kind == BENCH) for (int i=0; i<9; i++) if (slot == MatterLayout.returned(i)) return true;
-        return slot == output || slot == 3 && EnergizedItem.complete(item, sinkTier(), true);
+        return slot == output || slot == 3 && EnergizedItem.drainedWhole(item, sinkTier());
     }
 
     @Override public int sinkTier() {
@@ -86,6 +90,25 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
         server.removeBlock(worldPosition, false);
         ic2.port.explosion.Explosions.overload(server,worldPosition,15);
         return true;
+    }
+
+    @Override public void setBlockState(BlockState state) {
+        boolean wasRunning = kind == FABRICATOR && getBlockState().hasProperty(LIT) && getBlockState().getValue(LIT);
+        super.setBlockState(state);
+        // Off and back on can arrive between two tile ticks.
+        if (wasRunning && level != null && level.isClientSide() && (!state.hasProperty(LIT) || !state.getValue(LIT))) {
+            clientScrapTicks = 0;
+            ic2.port.audio.AudioContent.fabricatorStopped(this);
+        }
+    }
+
+    // The local scrap cue follows this loaded tile, even outside the audio scan radius.
+    static void clientTick(Level level, BlockPos pos, BlockState state, LegacyEntity device) {
+        if (!state.getValue(LIT)) device.clientScrapTicks = 0;
+        else if (++device.clientScrapTicks == 41) {
+            device.clientScrapTicks = 0;
+            ic2.port.audio.AudioContent.fabricatorScrap(level, pos, state);
+        }
     }
 
     static void tick(Level level, BlockPos pos, BlockState state, LegacyEntity device) {
@@ -156,19 +179,29 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
         }
     }
 
+    private static ItemStack assemblyResult(int pattern) {
+        var recipe = SolidMatter.product(pattern);
+        if (recipe == null) return ItemStack.EMPTY;
+        var id = Identifier.tryParse(recipe.id());
+        if (id == null) return ItemStack.EMPTY;
+        var item = BuiltInRegistries.ITEM.getOptional(id).orElse(Items.AIR);
+        if (item == Items.AIR) return ItemStack.EMPTY;
+        var result = new ItemStack(item, recipe.count());
+        return result.isEmpty() || result.getCount() > result.getMaxStackSize() ? ItemStack.EMPTY : result;
+    }
+
     private boolean assemble() {
+        var product = assemblyResult(pattern);
+        if (product.isEmpty()) {
+            if (progress != 0) { progress = 0; setChanged(); }
+            return false;
+        }
         int mask = gridMask();
         if (pattern != 0 && mask >= 0 && mask != 0) {
             balance();
             mask = gridMask();
         }
-        var recipe = SolidMatter.product(pattern);
-        if (recipe == null) {
-            if (progress != 0) { progress = 0; setChanged(); }
-            return false;
-        }
         if (mask != pattern || eu < SolidMatter.PER_TICK) return false;
-        var product = stack(recipe.id(), recipe.count());
         if (!fits(output, product)) return false;
         eu -= SolidMatter.PER_TICK;
         if (++progress >= SolidMatter.DURATION) {
@@ -214,10 +247,10 @@ final class LegacyEntity extends IndustrialInventory implements EnergyNode, Matt
             case TARGET -> kind == BENCH ? SolidMatter.DURATION : required;
             case MASK -> pattern;
             case ITEM, COUNT -> {
-                var recipe = SolidMatter.product(pattern);
-                if (kind != BENCH || recipe == null) yield 0;
-                yield field == MatterLayout.Field.COUNT ? recipe.count()
-                        : BuiltInRegistries.ITEM.getId(stack(recipe.id(),1).getItem());
+                var product = kind == BENCH ? assemblyResult(pattern) : ItemStack.EMPTY;
+                if (product.isEmpty()) yield 0;
+                yield field == MatterLayout.Field.COUNT ? product.getCount()
+                        : BuiltInRegistries.ITEM.getId(product.getItem());
             }
             default -> 0;
         };

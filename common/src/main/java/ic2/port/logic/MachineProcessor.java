@@ -33,6 +33,11 @@ public final class MachineProcessor {
     public int duration() { return duration; }
     public int heat() { return heat; }
     public int tier() { return tier; }
+    // Transient result of the last induction tick. An already active tile does not replay a start on load.
+    public enum SmeltEvent { NONE, START, STOP }
+    private SmeltEvent smeltEvent = SmeltEvent.NONE;
+    public SmeltEvent smeltEvent() { return smeltEvent; }
+
     public boolean induction() { return name.equals(INDUCTION); }
     public int comparator() { return induction() ? heat*15/MAX_HEAT : progress*15/duration; }
     public Reservoir tank() { return tank; }
@@ -43,6 +48,7 @@ public final class MachineProcessor {
     }
 
     public void restore(int energy, int heat, int progress, String fluid, int amount) {
+        smeltEvent = SmeltEvent.NONE;
         this.energy = Math.clamp(energy,0,capacity);
         this.heat = induction() ? Math.clamp(heat,0,MAX_HEAT) : 0;
         this.progress = Math.clamp(progress,0,induction() ? SMELT-1+MAX_HEAT/30 : duration-1);
@@ -140,7 +146,8 @@ public final class MachineProcessor {
     private boolean heat(Machine.Slots slots, boolean powered, boolean active) {
         if (heat == 0) active = false;
         // Both outputs commit together at the beginning of the tick after reaching 4000.
-        if (progress >= SMELT) {
+        boolean completed = progress >= SMELT;
+        if (completed) {
             operate(slots,0,true);
             operate(slots,2,true);
             progress = 0;
@@ -152,6 +159,15 @@ public final class MachineProcessor {
             heat = Math.min(heat+1,MAX_HEAT);
             active = true;
         } else heat = Math.max(0,heat-4);
+        // Decide after both output commits and the heat payment, before paying for the next smelt.
+        // Cold starts and consecutive batches may repeat START. The listener keeps a single chain.
+        smeltEvent = SmeltEvent.NONE;
+        if (active && progress != 0) {
+            if (!ready || energy < 15) smeltEvent = SmeltEvent.STOP;
+        } else if (ready) {
+            if (energy >= 15) smeltEvent = SmeltEvent.START;
+        } else if (completed) smeltEvent = SmeltEvent.STOP;
+
         if (!ready) {
             if (progress != 0) active = false;
             progress = 0;

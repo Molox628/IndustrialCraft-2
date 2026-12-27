@@ -1,5 +1,6 @@
 package ic2.port.reactor;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import ic2.port.equipment.NuclearExposure;
 import ic2.port.materials.Radiation;
 import net.minecraft.server.level.ServerLevel;
@@ -27,6 +28,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 
 /** Architectury factories shared by both loaders. Type suppliers resolve after block registration. */
@@ -63,9 +65,10 @@ public final class ReactorContent {
     private static Supplier<Block> block(String name, ReactorBlock.Role role) {
         boolean shielding=switch(role) { case VESSEL, HATCH, REDSTONE, PORT -> true; default -> false; };
         var block = BLOCKS.<Block>register(name, () -> ReactorBlock.create(role, BlockBehaviour.Properties.of()
+                .mapColor(role == ReactorBlock.Role.VESSEL ? MapColor.STONE : MapColor.METAL)
                 .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                 .strength(shielding ? 40 : 2,shielding ? 90 : 10).pushReaction(PushReaction.IMMOVEABLE)));
-        ITEMS.register(name, () -> new BlockItem(block.get(), properties(name).useBlockDescriptionPrefix()));
+        ITEMS.register(name, () -> new BlockItem(block.get(), properties(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         return block;
     }
 

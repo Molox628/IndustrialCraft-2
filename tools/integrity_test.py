@@ -81,7 +81,7 @@ def verify(game):
                "setblock 14 248 11 minecraft:hopper[facing=down]")
     game.sprint(24)
     require(game,"IC2_DISPOSABLES",*(f"data get block {x} 249 11" for x in [2,5,8]),
-            'execute if block 2 249 11 ic2:batbox{ic2Energy:40000} unless items block 2 249 11 container.1 *'
+            'execute if block 2 249 11 ic2:batbox{ic2Energy:32000,Items:[{Slot:1b,id:"ic2:energium_dust",count:1}]}'
             ' if block 5 249 11 ic2:macerator{ic2Energy:800} unless items block 5 249 11 container.3 *'
             ' if block 8 249 11 ic2:batbox{ic2Energy:40000,Items:[{Slot:1b,id:"ic2:single_use_battery",count:2}]}'
             ' run say IC2_DISPOSABLES')
@@ -108,7 +108,8 @@ def verify(game):
     drops(game, "ATTACHED", "reactor_chamber", 0)
     game.batch("setblock 7 233 8 air destroy")
     game.sprint(3)
-    drops(game, "SINGLE", "reactor_chamber", 1)
+    drops(game, "SINGLE", "machine", 1)
+    drops(game, "NO_INTACT", "reactor_chamber", 0)
     drops(game, "FUEL_STAYS", "uranium_fuel_rod", 0)
     require(game, "IC2_CORE_INTACT", "data get block 8 233 8",
             "execute if items block 8 233 8 container.0 ic2:uranium_fuel_rod"
@@ -175,4 +176,4 @@ def verify(game):
     print("PASS reactor water 1000 -> 800+200 -> 1000 mB hot water, one bucket returned, occupied outlet",flush=True)
     game.batch("fill 6 231 6 10 235 10 air","kill "+AREA)
     print("PASS reactor grid shrink keeps coordinates, once-only ejection and 4 coolant slots",flush=True)
-    print("PASS reactor chamber drops 2/1/6, replacement block intact, fuel and vent accounted once", flush=True)
+    print("PASS reactor chamber drops 2 detached, 1 casing, 6 detached, replacement block intact, fuel and vent accounted once", flush=True)

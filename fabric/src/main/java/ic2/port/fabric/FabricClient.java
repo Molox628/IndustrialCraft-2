@@ -5,6 +5,7 @@ import net.fabricmc.api.ClientModInitializer;
 
 public final class FabricClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
+        ic2.port.devices.ChargeRenderer.setFlashFactory(FabricChargeFlash::new);
         ic2.port.transport.BoxColors.register(dev.architectury.registry.client.rendering.ColorHandlerRegistry::registerBlockColors);
         ic2.port.client.ClientAssets.register();
         MachineScreen.register();

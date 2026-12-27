@@ -40,6 +40,8 @@ public final class RotorEntity extends BaseContainerBlockEntity
     private NonNullList<ItemStack> contents = NonNullList.withSize(1, ItemStack.EMPTY);
     private Rotor.Output output = Rotor.STOPPED;
     private RotorMotion motion = RotorMotion.EMPTY;
+    // Optional presentation data. Never persist it or reconstruct it from rounded speed.
+    private float rotorRate;
     private Rotor.Status condition = MISSING;
     private Rotor.Flow flow;
     private Direction facing;
@@ -145,6 +147,7 @@ public final class RotorEntity extends BaseContainerBlockEntity
         int diameter = rotor == null ? 0 : rotor.diameter(flow == null ? RIVER : flow);
         output = Rotor.STOPPED;
         float speed = 0;
+        float rate = 0;
         if (flow == null) condition = BIOME;
         else if (rotor == null) condition = MISSING;
         else if (occupied(diameter, true) != 0) condition = BLOCKED;
@@ -161,10 +164,12 @@ public final class RotorEntity extends BaseContainerBlockEntity
                             flow == RIVER ? level.getRandom().nextFloat() : 0, factor);
                     boolean reverse = flow.reverse(facing.getStepX(), facing.getStepZ(), shore.front());
                     speed = rotor.rotation(flow, output.strength(), reverse);
+                    rate = reverse ? -(float) output.strength() : (float) output.strength();
                     condition = RUNNING;
                 } else {
                     output = rotor.wind(GeneratorEntity.windAt(level, worldPosition), obstacles, factor);
                     speed = rotor.rotation(WIND, output.strength(), false);
+                    rate = (float) Math.clamp((output.strength() - rotor.min) / rotor.max, 0, 2);
                     condition = rotor.windStatus(output.strength());
                 }
             }
@@ -181,11 +186,17 @@ public final class RotorEntity extends BaseContainerBlockEntity
             setChanged();
         }
         var updated = motion.update(rotor, diameter, speed, now);
-        if (updated != motion) {
+        float nextRate = updated.checkedRate(water, rate);
+        boolean motionChanged = updated != motion;
+        boolean rateChanged = nextRate != rotorRate;
+        rotorRate = nextRate;
+        if (motionChanged) {
             motion = updated;
             setChanged();
-            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
         }
+        // Two rates can produce the same degrees/tick. A disk load also starts without a hint.
+        if (motionChanged || rateChanged)
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
     }
 
     public Rotor rotor() { return motion.rotor(); }
@@ -202,6 +213,7 @@ public final class RotorEntity extends BaseContainerBlockEntity
         return new WindReading(condition, windObstructions, 0, blade.wind(wind, windObstructions, 1).strength());
     }
     RotorMotion motion() { return motion; }
+    float rotorRate() { return rotorRate; }
     Rotor.Status condition() { return condition; }
     int output() { return output.ku(); }
     boolean river() { return flow == RIVER; }
@@ -241,6 +253,7 @@ public final class RotorEntity extends BaseContainerBlockEntity
             tag.putFloat("angle", motion.angle());
             tag.putFloat("speed", motion.speed());
             tag.putLong("epoch", motion.tick());
+            if (rotorRate != 0) tag.putFloat("rotorRate", rotorRate);
         }
         return tag;
     }
@@ -261,7 +274,8 @@ public final class RotorEntity extends BaseContainerBlockEntity
         super.loadAdditional(in);
         var visual = in.getString("rotorView");
         Rotor material = null;
-        if (visual.isPresent() && level != null && level.isClientSide()) {
+        boolean clientView = visual.isPresent() && level != null && level.isClientSide();
+        if (clientView) {
             for (var rotor : Rotor.values()) {
                 if (rotor.item().equals(visual.get())) material = rotor;
             }
@@ -273,5 +287,6 @@ public final class RotorEntity extends BaseContainerBlockEntity
         }
         motion = RotorMotion.restore(material, water, in.getIntOr("diameter", 0), in.getLongOr("epoch", 0),
                 in.getFloatOr("angle", 0), in.getFloatOr("speed", 0));
+        rotorRate = clientView ? motion.checkedRate(water, in.getFloatOr("rotorRate", 0)) : 0;
     }
 }

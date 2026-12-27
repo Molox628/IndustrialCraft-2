@@ -520,6 +520,55 @@ public final class ClientProbe {
             GuiContainer gui = (GuiContainer)MC.currentScreen;
             Object tile = ((ic2.core.ContainerBase<?>)gui.inventorySlots).base;
             int value = LEVELS[gaugeFrame];
+            if (tile instanceof ic2.core.block.machine.tileentity.TileEntityOreWashing) {
+                java.lang.reflect.Field f=tile.getClass().getDeclaredField("fluidTank");
+                f.setAccessible(true);
+                net.minecraftforge.fluids.FluidTank tank=(net.minecraftforge.fluids.FluidTank)f.get(tile);
+                tank.setFluid(value==0 ? null : new net.minecraftforge.fluids.FluidStack(net.minecraftforge.fluids.FluidRegistry.WATER,80*value));
+                gaugeRenders++;
+                return;
+            }
+            if (tile instanceof ic2.core.block.steam.TileEntityCokeKiln) {
+                java.lang.reflect.Field f=tile.getClass().getDeclaredField("guiProgress");
+                f.setAccessible(true);
+                f.setFloat(tile,18*value/1800f);
+                gaugeRenders++;
+                return;
+            }
+            if (tile instanceof ic2.core.block.machine.tileentity.TileEntityElectrolyzer
+                    || tile instanceof ic2.core.block.machine.tileentity.TileEntityMagnetizer
+                    || current.equals("chunk_loader")) {
+                ic2.core.block.comp.Energy e = ((TileEntityBlock)tile).getComponent(ic2.core.block.comp.Energy.class);
+                e.forceAddEnergy(e.getCapacity() * value / 100.0 - e.getEnergy());
+                if (tile instanceof ic2.core.block.machine.tileentity.TileEntityElectrolyzer) {
+                    ic2.core.block.machine.tileentity.TileEntityElectrolyzer el =
+                        (ic2.core.block.machine.tileentity.TileEntityElectrolyzer)tile;
+                    net.minecraftforge.fluids.Fluid water = net.minecraftforge.fluids.FluidRegistry.WATER;
+                    el.getInput().setFluid(new net.minecraftforge.fluids.FluidStack(water,1000));
+                    java.lang.reflect.Field recipe=tile.getClass().getDeclaredField("recipe");
+                    recipe.setAccessible(true);
+                    recipe.set(tile,ic2.api.recipe.Recipes.electrolyzer.getElectrolysisInformation(water));
+                    java.lang.reflect.Field progress=tile.getClass().getDeclaredField("progress");
+                    progress.setAccessible(true);
+                    progress.setInt(tile,2*value);
+                    // Update the controller after the synthetic recipe, as on a normal GUI tick.
+                    java.lang.reflect.Field elements=ic2.core.GuiIC2.class.getDeclaredField("elements");
+                    elements.setAccessible(true);
+                    boolean found=false;
+                    for (Object widget:(java.util.List<?>)elements.get(gui)) {
+                        if (widget instanceof ic2.core.gui.ElectrolyzerTankController) {
+                            ic2.core.gui.ElectrolyzerTankController control=(ic2.core.gui.ElectrolyzerTankController)widget;
+                            control.tick();
+                            if (control.getLastRecipeLength()!=2) throw new AssertionError("Expected two outputs");
+                            found=true;
+                        }
+                    }
+                    if (!found) throw new AssertionError("No recipe controller");
+                    if (Math.abs(el.getRatio() - value/100.)>1.e-6) throw new AssertionError("Wrong ratio "+el.getRatio());
+                }
+                gaugeRenders++;
+                return;
+            }
             if (tile instanceof ic2.core.block.machine.tileentity.TileEntityFermenter) {
                 ic2.core.block.machine.tileentity.TileEntityFermenter fermenter =
                             (ic2.core.block.machine.tileentity.TileEntityFermenter)tile;

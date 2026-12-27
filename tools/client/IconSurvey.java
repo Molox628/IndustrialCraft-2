@@ -70,6 +70,62 @@ final class IconSurvey extends Screen {
         frames++;
     }
 
+    private void verifyLighting(Minecraft mc) {
+        var generator = samples.get(2).copy();
+        var stone = new ItemStack(Blocks.STONE);
+        var gui = ItemDisplayContext.GUI;
+        checkLighting(mc, generator, gui, "BLOCK");
+        checkLighting(mc, samples.get(130), gui, "FOLIAGE");
+        checkLighting(mc, samples.get(163), gui, "");
+        checkLighting(mc, samples.get(284), gui, "");
+        checkLighting(mc, stone, gui, "");
+        checkLighting(mc, generator, ItemDisplayContext.FIRST_PERSON_RIGHT_HAND, "");
+        checkLighting(mc, generator, ItemDisplayContext.THIRD_PERSON_LEFT_HAND, "");
+        checkLighting(mc, generator, ItemDisplayContext.GROUND, "");
+        stone.set(DataComponents.ITEM_MODEL, Identifier.parse("ic2:generator"));
+        checkLighting(mc, stone, gui, "");
+        generator.set(DataComponents.ITEM_MODEL, Identifier.withDefaultNamespace("stone"));
+        checkLighting(mc, generator, gui, "");
+        System.out.println("IC2_LIGHT_SCOPE_PASS 10");
+    }
+
+    private static void checkLighting(Minecraft mc, ItemStack stack, ItemDisplayContext view, String expected) {
+        var state = new net.minecraft.client.renderer.item.TrackingItemStackRenderState();
+        mc.getItemModelResolver().updateForLiving(state, stack, view, mc.player);
+        var identity = (List<?>)state.getModelIdentity();
+        var profiles = identity.stream().filter(ic2.port.client.InventoryLight.class::isInstance)
+                .map(Object::toString).toList();
+        if (state.isEmpty() || !profiles.equals(expected.isEmpty() ? List.of() : List.of(expected)))
+            throw new IllegalStateException("Inventory light " + stack + " " + view + " " + profiles);
+    }
+
+    private static void water(Minecraft mc) throws Exception {
+        var resources = mc.getResourceManager();
+        var key = Identifier.parse("ic2:textures/block/fluid/water_still.png");
+        var water = resources.getResourceOrThrow(key);
+        if (!water.sourcePackId().equals("ic2/inventory")
+                || !resources.getResourceOrThrow(Identifier.parse("ic2:textures/block/fluid/distilled_water_still.png"))
+                        .sourcePackId().equals("ic2/classic")
+                || !resources.getResourceOrThrow(Identifier.withDefaultNamespace("textures/block/water_still.png"))
+                        .sourcePackId().equals("vanilla"))
+            throw new IllegalStateException("Water sprite override leaked to another texture");
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        try (var stream = water.open()) {
+            var image = javax.imageio.ImageIO.read(stream);
+            if (image.getWidth() != 16 || image.getHeight() != 512)
+                throw new IllegalStateException("Unexpected water strip");
+            for (int y = 0; y < 512; y++) for (int x = 0; x < 16; x++) {
+                int pixel = image.getRGB(x, y);
+                for (int shift = 24; shift >= 0; shift -= 8) digest.update((byte)(pixel >>> shift));
+            }
+        }
+        String hash = java.util.HexFormat.of().formatHex(digest.digest());
+        // Unpremultiplied A,R,G,B bytes for all 32 frames of the 1.12.2 water mask.
+        if (!hash.equals("c996e6864bf44fc4d668404777e3e694cad06b3a8c00245bcfe4694e0f93a2ef"))
+            throw new IllegalStateException("Water animation pixels changed " + hash);
+        System.out.println("IC2_ITEM_WATER_ARGB " + hash);
+    }
+
     private void tooltips(Minecraft mc) throws java.io.IOException {
         var context=net.minecraft.world.item.Item.TooltipContext.of(mc.level);
         try (var out=java.nio.file.Files.newBufferedWriter(java.nio.file.Path.of("tooltips.tsv"))) {
@@ -81,6 +137,8 @@ final class IconSurvey extends Screen {
                 if(lines.isEmpty()) throw new AssertionError("Empty tooltip "+i);
                 for(int n=0;n<lines.size();n++) {
                     String text=net.minecraft.ChatFormatting.stripFormatting(lines.get(n).getString());
+                    if (text.contains("translation{key='neoforge.value."))
+                        throw new AssertionError("Unrendered attribute value in tooltip "+i+" line "+n+" "+text);
                     out.write(i+"\t"+(advanced ? "advanced" : "normal")+"\t"+n+"\t"
                             +text.replace('\t',' ').replace('\n',' ').replace('\r',' ')+"\n");
                 }
@@ -94,8 +152,9 @@ final class IconSurvey extends Screen {
         UXProbe.screenshot(mc,page==3 ? "obscurator" : "icons-"+page);
         frames=0;
         if (++page<=3) return false;
+        verifyLighting(mc);
         VisualModels.verify(mc);
-        try { HandPoses.capture(mc, samples); tooltips(mc); }
+        try { water(mc); HandPoses.capture(mc, samples); tooltips(mc); }
         catch (Exception failure) { throw new IllegalStateException("Cannot capture hand transforms or tooltips", failure); }
         return true;
     }
@@ -184,7 +243,7 @@ final class VisualModels {
         for (var side : Direction.values()) {
             preview(mc, Blocks.OAK_LOG.defaultBlockState(), side, "minecraft:block/" +
                     (side.getAxis() == Direction.Axis.Y ? "oak_log_top" : "oak_log"));
-            preview(mc, rubber, side, "minecraft:block/birch_leaves");
+            preview(mc, rubber, side, "ic2:block/rubber_leaves");
             preview(mc, machine, side, "ic2:block/electrolyzer_" +
                     (side == Direction.UP ? "top" : side == Direction.DOWN ? "bottom" : "sides_active"));
             var grass = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -311,7 +370,7 @@ final class VisualModels {
         var overlay = switch (fluid) {
             case "lava" -> Identifier.withDefaultNamespace("block/lava_still");
             case "water" -> id("universal_cell").equals(stack.get(DataComponents.ITEM_MODEL))
-                    ? Identifier.withDefaultNamespace("block/water_still") : id("block/fluid/distilled_water_still");
+                    ? Identifier.withDefaultNamespace("block/water_still") : id("block/fluid/water_still");
             case "cf" -> id("block/fluid/construction_foam_still");
             default -> id("block/fluid/" + fluid + "_still");
         };

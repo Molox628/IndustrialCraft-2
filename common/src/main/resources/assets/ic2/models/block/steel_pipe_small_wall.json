@@ -4,7 +4,8 @@
   "textures": {
     "end": "ic2:block/pipe_small",
     "wall": "ic2:block/pipe_side",
-    "particle": "ic2:block/pipe_small"
+    "particle": "ic2:block/pipe_small",
+    "ic2_axis_wall": "#wall"
   },
   "elements": [
     {
@@ -20,7 +21,7 @@
       ],
       "faces": {
         "north": {
-          "texture": "#wall",
+          "texture": "#ic2_axis_wall",
           "tintindex": 0
         }
       }

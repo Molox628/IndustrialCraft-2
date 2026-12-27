@@ -40,11 +40,14 @@ final class ConstructionProbe extends Player {
         setPos(7.5,214,5.5);
     }
     @Override public GameType gameMode() { return GameType.SURVIVAL; }
+    static java.util.function.Consumer<ServerLevel> tapEvent = level -> {};
     static void verify(ServerLevel level) {
         var player = new ConstructionProbe(level);
         player.lamp();
         player.spray();
         player.tree();
+        tapEvent.accept(level);
+        player.tapPhysics();
     }
     private static void check(boolean pass,String why) {
         if (!pass) throw new AssertionError("Construction: "+why);
@@ -217,6 +220,84 @@ final class ConstructionProbe extends Player {
         }
     }
 
+    private void tapPhysics() {
+        var rules=world.getGameRules();
+        var key=net.minecraft.world.level.gamerules.GameRules.BLOCK_DROPS;
+        boolean old=rules.get(key);
+        var log=block("rubber_wood");
+        var resin=(net.minecraft.world.level.block.state.properties.IntegerProperty)log.getStateDefinition().getProperty("resin");
+        var resource=item("resin").getItem();
+        int maxTicks=0, checks=0, delayed=0, colliding=0, collected=0;
+        var area=new AABB(POS).inflate(7);
+        check(world.getEntitiesOfClass(ItemEntity.class,area).isEmpty(),"tap plot not empty");
+        for (var p:BlockPos.betweenClosed(POS.offset(-7,-3,-7),POS.offset(7,4,7)))
+            check(world.isEmptyBlock(p),"tap site occupied "+p);
+        var floor=BlockPos.betweenClosed(POS.offset(-7,-3,-7),POS.offset(7,-3,7));
+        try {
+            for (var p:floor) world.setBlockAndUpdate(p,Blocks.STONE.defaultBlockState());
+            for (boolean enabled:new boolean[]{false,true}) {
+                rules.set(key,enabled,world.getServer());
+                for (boolean electric:new boolean[]{false,true}) for (boolean closed:new boolean[]{false,true})
+                    for (var face:Direction.Plane.HORIZONTAL) for (int repeat=0; repeat<5; repeat++) {
+                        getInventory().clearContent();
+                        var wet=log.defaultBlockState().setValue(HORIZONTAL_FACING,face).setValue(resin,2);
+                        world.setBlockAndUpdate(POS,wet);
+                        for (var side:Direction.values())
+                            world.setBlockAndUpdate(POS.relative(side),(closed?Blocks.STONE:Blocks.AIR).defaultBlockState());
+                        var tool=item(electric?"electric_treetap":"treetap");
+                        if (electric) CustomData.update(DataComponents.CUSTOM_DATA,tool,t->t.putInt("ic2Charge",60));
+                        setItemInHand(MAIN_HAND,tool);
+                        var hit=new BlockHitResult(Vec3.atCenterOf(POS),face,POS,false);
+                        check(tool.useOn(new UseOnContext(this,MAIN_HAND,hit)).consumesAction()
+                                && world.getBlockState(POS)==wet.setValue(resin,1),"tap state "+face);
+                        check(electric?data(tool).getIntOr("ic2Charge",0)==10:tool.getDamageValue()==1,"tap cost");
+                        var drops=world.getEntitiesOfClass(ItemEntity.class,area);
+                        int n=drops.size();
+                        check(n>=1 && n<=3,"resin count "+n+" block_drops="+enabled);
+                        for (var d:drops) {
+                            var v=d.getDeltaMovement();
+                            check(d.getItem().is(resource) && d.getItem().getCount()==1 && d.hasPickUpDelay()
+                                    && d.position().equals(Vec3.atCenterOf(POS).relative(face,.3))
+                                    && Math.abs(v.x)<=.1f && Math.abs(v.z)<=.1f && v.y==.2f,"resin "+d.position()+" "+v);
+                        }
+                        int ticks=0;
+                        do {
+                            for (var d:drops) if (!d.isRemoved()) world.tickNonPassenger(d);
+                            ticks++;
+                            drops=world.getEntitiesOfClass(ItemEntity.class,area);
+                            check(drops.stream().mapToInt(d->d.getItem().getCount()).sum()==n,"missing or doubled resin");
+                            // Merging two entities can retain the larger remaining pickup delay.
+                            if (ticks==10) {
+                                if (drops.stream().anyMatch(ItemEntity::hasPickUpDelay)) delayed++;
+                                if (drops.stream().anyMatch(d->!world.noCollision(d,d.getBoundingBox().deflate(1e-7)))) colliding++;
+                            }
+                        } while (ticks<40 && (ticks<10 || drops.stream().anyMatch(d->d.hasPickUpDelay()
+                                || !world.noCollision(d,d.getBoundingBox().deflate(1e-7)))));
+                        for (var d:drops) {
+                            check(!d.hasPickUpDelay(),"delayed resin "+d.position()+" ticks="+ticks);
+                            check(world.noCollision(d,d.getBoundingBox().deflate(1e-7)),
+                                    "trapped resin "+d.position()+" closed="+closed+" ticks="+ticks);
+                            d.playerTouch(this);
+                            check(d.isRemoved(),"resin pickup denied");
+                        }
+                        check(getInventory().countItem(resource)==n && world.getEntitiesOfClass(ItemEntity.class,area).isEmpty(),
+                                "resin collection mismatch "+n);
+                        collected+=n;
+                        maxTicks=Math.max(maxTicks,ticks);
+                        checks++;
+                    }
+            }
+        } finally {
+            rules.set(key,old,world.getServer());
+            for (var p:floor) if (world.getBlockState(p).is(Blocks.STONE)) world.setBlockAndUpdate(p,Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(POS,Blocks.AIR.defaultBlockState());
+            for (var side:Direction.values()) world.setBlockAndUpdate(POS.relative(side),Blocks.AIR.defaultBlockState());
+            for (var drop:world.getEntitiesOfClass(ItemEntity.class,area)) if (drop.getItem().is(resource)) drop.discard();
+        }
+        System.out.println("IC2_TAP_PHYSICS checks="+checks+" maxTicks="+maxTicks+" delayedAt10="+delayed
+                +" collidingAt10="+colliding+" collected="+collected);
+    }
+
     private void tree() {
         var sapling = block("rubber_sapling");
         var log = block("rubber_wood");
@@ -253,6 +334,12 @@ final class ConstructionProbe extends Player {
             var tap=item("treetap");
             setItemInHand(MAIN_HAND,tap);
             var use=new UseOnContext(this,MAIN_HAND,hit);
+            var replacement=tap.copy();
+            setItemInHand(MAIN_HAND,replacement);
+            check(!tap.getItem().useOn(use).consumesAction() && !tap.useOn(use).consumesAction()
+                    && tap.getDamageValue()==0 && replacement.getDamageValue()==0 && world.getBlockState(POS)==wet
+                    && drops("resin")==0,"stale manual context");
+            setItemInHand(MAIN_HAND,tap);
             denied=POS;
             check(!tap.useOn(use).consumesAction() && drops("resin")==0 && tap.getDamageValue()==0
                     && world.getBlockState(POS)==wet,"protected tree");

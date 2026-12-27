@@ -2,6 +2,7 @@ package ic2.port.handheld;
 
 import ic2.api.energy.EnergyNode;
 import ic2.port.energy.Cable;
+import ic2.port.energy.PowerUnit;
 import ic2.port.energy.EnergyGrid;
 import ic2.port.energy.EnergyGrid.Point;
 import java.util.LinkedHashMap;
@@ -28,6 +29,31 @@ class MeterReadoutTest {
         var nodes = Map.<Point, EnergyNode>of(FROM, new Port(amount, 14, 0),
                 WIRE, new Port(0, -1, Integer.MAX_VALUE));
         return new EnergyGrid().tick(nodes, 0, true, true, Set.of(WIRE)).measurement(WIRE);
+    }
+
+    @Test void unroundedCopperPacketMatchesTheMeterSinkAndMenu() {
+        var grid = new EnergyGrid();
+        var source = new Port(32, 1, 0);
+        var sink = new PowerUnit(PowerUnit.Kind.CESU);
+        var nodes = Map.<Point, EnergyNode>of(FROM, source, WIRE, Cable.TYPES.get("insulated_copper_cable"), SINK, sink);
+        var meter = new MeterReadout();
+        var client = new MeterReadout();
+        for (int tick = 1; tick <= 500; tick++) {
+            source.eu = 32;
+            var report = grid.tick(nodes, tick, false, false, nodes.keySet());
+            meter.sample(report.measurement(SINK));
+            assertEquals(0, source.eu);
+            assertEquals(31.798, report.measurement(WIRE).input());
+            assertEquals(31.798, report.measurement(FROM).output());
+            assertEquals(31.798, report.delivered);
+            assertEquals(.202, report.lost);
+            assertEquals(tick * 31798 / 1000.0, sink.energy() + sink.fraction());
+        }
+        for (int i = 0; i < MeterReadout.FIELDS; i++) client.word(i, (short)meter.word(i));
+        assertEquals(31.798, client.average(), 1e-10);
+        assertEquals(31.798, client.min());
+        assertEquals(31.798, client.max());
+        assertEquals(0, sink.fraction());
     }
 
     @Test void creditAfterLossButMeasurePeakBeforeLoss() {

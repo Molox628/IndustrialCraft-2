@@ -29,8 +29,8 @@ final class FluidPack extends Item {
         CustomData.update(DataComponents.CUSTOM_DATA,pack,tag->tag.putInt("ic2Tank",amount));
     }
     @Override public boolean isBarVisible(ItemStack stack) { return true; }
-    @Override public int getBarWidth(ItemStack stack) { return Math.round(13f*amount(stack)/capacity); }
-    @Override public int getBarColor(ItemStack stack) { return net.minecraft.util.Mth.hsvToRgb(amount(stack)/(3f*capacity),1f,1f); }
+    @Override public int getBarWidth(ItemStack stack) { return FluidPackBar.width(amount(stack),capacity); }
+    @Override public int getBarColor(ItemStack stack) { return net.minecraft.util.Mth.hsvToRgb(FluidPackBar.hue(amount(stack),capacity),1f,1f); }
 
     @Override public InteractionResult use(Level level,Player player,InteractionHand hand) {
         if (!player.isShiftKeyDown()) return super.use(level,player,hand);

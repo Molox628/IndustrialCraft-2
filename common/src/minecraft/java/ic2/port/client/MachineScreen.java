@@ -129,7 +129,7 @@ public final class MachineScreen extends IndustrialScreen<MachineMenu> {
         }
 
         @Override protected boolean isValidClickButton(MouseButtonInfo button) {
-            return super.isValidClickButton(button) || !switchTanks && button.isRightMouse();
+            return super.isValidClickButton(button) || button.isRightMouse();
         }
         @Override public void onClick(MouseButtonEvent event, boolean doubleClick) {
             if (!switchTanks && event.isRightMouse()) cannerClick(false,-1);
@@ -144,6 +144,10 @@ public final class MachineScreen extends IndustrialScreen<MachineMenu> {
     }
 
     private final class ModeButton extends Button {
+        @Override protected boolean isValidClickButton(MouseButtonInfo button) {
+            return super.isValidClickButton(button) || button.isRightMouse();
+        }
+
         private int current = -1;
         private ItemStack icon = ItemStack.EMPTY;
 
@@ -266,15 +270,17 @@ public final class MachineScreen extends IndustrialScreen<MachineMenu> {
     }
 
     private void energy(GuiGraphicsExtractor g, int x, int y, boolean bar) {
-        int eu=menu.value(0), capacity=menu.value(1);
+        double eu = menu.exactEnergy();
+        int capacity = menu.value(1);
         if (bar) {
             region(g,COMMON,x-4,y-11,128,0,32,32);
-            horizontal(g,COMMON,x,y,132,43,24,9,eu,capacity);
+            GaugeRenderer.fill(g,COMMON,leftPos+x,topPos+y,132,43,24,9,eu,capacity,false);
         } else {
             region(g,COMMON,x-4,y-1,96,64,16,16);
-            vertical(g,x,y,116,65,7,13,eu,capacity);
+            GaugeRenderer.fill(g,COMMON,leftPos+x,topPos+y,116,65,7,13,eu,capacity,true);
         }
-        if (hovered(g,x,y,bar ? 24 : 7,bar ? 9 : 13))
+        int dx = g.mouseX() - leftPos - x, dy = g.mouseY() - topPos - y;
+        if (dx >= 0 && dx <= (bar ? 24 : 7) && dy >= 0 && dy <= (bar ? 9 : 13))
             g.setTooltipForNextFrame(Component.literal(GaugeUnits.energy(eu,capacity)),g.mouseX(),g.mouseY());
     }
 

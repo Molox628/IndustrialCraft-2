@@ -4,7 +4,9 @@
   "textures": {
     "end": "ic2:block/pipe_medium",
     "wall": "ic2:block/pipe_side",
-    "particle": "ic2:block/pipe_medium"
+    "particle": "ic2:block/pipe_medium",
+    "ic2_axis_end": "#end",
+    "ic2_axis_wall": "#wall"
   },
   "elements": [
     {
@@ -20,24 +22,24 @@
       ],
       "faces": {
         "north": {
-          "texture": "#end",
+          "texture": "#ic2_axis_end",
           "tintindex": 0,
           "cullface": "north"
         },
         "east": {
-          "texture": "#wall",
+          "texture": "#ic2_axis_wall",
           "tintindex": 0
         },
         "west": {
-          "texture": "#wall",
+          "texture": "#ic2_axis_wall",
           "tintindex": 0
         },
         "up": {
-          "texture": "#wall",
+          "texture": "#ic2_axis_wall",
           "tintindex": 0
         },
         "down": {
-          "texture": "#wall",
+          "texture": "#ic2_axis_wall",
           "tintindex": 0
         }
       }

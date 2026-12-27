@@ -77,7 +77,7 @@ public final class TankItem extends BlockItem {
         int amount = tag.getIntOr("ic2Amount",0);
         String id = tag.getStringOr("ic2FluidId","");
         if (amount > 0 && amount <= capacity && !id.isBlank()) describe(id,amount,capacity).forEach(tooltip);
-        else {
+        else if (flag.isAdvanced() || !BuiltInRegistries.ITEM.getKey(this).getPath().equals("tank")) {
             tooltip.accept(label("capacity",capacity));
             tooltip.accept(label("empty"));
         }

@@ -8,13 +8,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.18/ic2-26.4-fabric.jar"><img alt="Скачать JAR для Fabric" src="https://img.shields.io/badge/%E2%86%93%20JAR-Fabric-ffb744?style=for-the-badge&amp;labelColor=182941"></a>
+  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.19/ic2-26.4-fabric.jar"><img alt="Скачать JAR для Fabric" src="https://img.shields.io/badge/%E2%86%93%20JAR-Fabric-ffb744?style=for-the-badge&amp;labelColor=182941"></a>
   &nbsp;
-  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.18/ic2-26.4-neoforge.jar"><img alt="Скачать JAR для NeoForge" src="https://img.shields.io/badge/%E2%86%93%20JAR-NeoForge-52e0d5?style=for-the-badge&amp;labelColor=182941"></a>
+  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.19/ic2-26.4-neoforge.jar"><img alt="Скачать JAR для NeoForge" src="https://img.shields.io/badge/%E2%86%93%20JAR-NeoForge-52e0d5?style=for-the-badge&amp;labelColor=182941"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/tag/v2.8.222%2B26.4.18">Тестовый выпуск 26.4.18</a> ·
+  <a href="https://github.com/Molox628/IndustrialCraft-2.1/releases/tag/v2.8.222%2B26.4.19">Тестовый выпуск 26.4.19</a> ·
   <a href="#установка">Установка</a> ·
   <a href="FRESH_START.md">Первые машины</a> ·
   <a href="CHANGELOG.md">Изменения</a> ·
@@ -27,8 +27,8 @@
 
 | Скачать мод | Проверенный загрузчик | Зависимости |
 | --- | --- | --- |
-| [**Fabric** · 2,75 МБ](https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.18/ic2-26.4-fabric.jar) | Fabric Loader 0.20.1 | [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) 0.169.4+26.4 и [Architectury API](https://www.curseforge.com/minecraft/mc-mods/architectury-api) 23.2.3 для Fabric |
-| [**NeoForge** · 2,69 МБ](https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.18/ic2-26.4-neoforge.jar) | NeoForge 26.4.0.34-beta | [Architectury API](https://www.curseforge.com/minecraft/mc-mods/architectury-api) 23.2.3 для NeoForge |
+| [**Fabric**](https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.19/ic2-26.4-fabric.jar) | Fabric Loader 0.20.1 | [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) 0.169.4+26.4 и [Architectury API](https://www.curseforge.com/minecraft/mc-mods/architectury-api) 23.2.3 для Fabric |
+| [**NeoForge**](https://github.com/Molox628/IndustrialCraft-2.1/releases/download/v2.8.222%2B26.4.19/ic2-26.4-neoforge.jar) | NeoForge 26.4.0.34-beta | [Architectury API](https://www.curseforge.com/minecraft/mc-mods/architectury-api) 23.2.3 для NeoForge |
 
 > [!IMPORTANT]
 > **Для первого запуска нужен оригинальный IC² 2.8.222.** Из него порт получает текстуры, звуки, переводы, рецепты и раскладки меню. Поместите оригинал в `ic2/import`. **Не кладите его в `mods`.**
@@ -42,13 +42,17 @@
 <details>
 <summary><strong>Обновление и совместимость миров</strong></summary>
 
-**С 26.4.17** замените JAR мода. Кэш сохраняется. В 26.4.18 исправлена ошибка `Registry Loading` при создании мира.
+**С 26.4.17 или 26.4.18** замените JAR мода на клиенте и на сервере. Существующий кэш сохранится. Исправление ошибки `Registry Loading` при создании мира входит в сборку начиная с 26.4.18.
 
 **С 26.4.16** замените мод на клиенте и выделенном сервере. Для каждой установки **один раз импортируйте оригинальный IC² 2.8.222**. Старый клиентский кэш не содержит рецептов и раскладок. Если JAR остался в `ic2/import`, обновление пройдёт автоматически. Старый кэш сохранится до проверки нового. В одиночной игре достаточно одного импорта на клиенте.
+
+Если у вас уже есть кэш из 2 050 файлов с рецептами и меню, игра сможет запуститься без оригинала. Чтобы обновить вид медной руды, блока и слитка, поместите исходный JAR в `ic2/import` и перезапустите игру. Эти три предмета используют общие текстуры Minecraft. Ресурспак игрока может заменить их. Для листвы гевеи клиент отдельно читает маску берёзы из встроенного Programmer Art. Включать весь набор не нужно. Если он недоступен, останется современная листва.
 
 В этой версии нет JAR для обычного Forge 67. Проверка переноса тестового мира с Forge 67 на NeoForge касается только ранней версии 26.4.1 с семью блоками. Прямого импорта миров 1.12.2 нет. Перед экспериментами сделайте копию мира. Конфигурация создаётся в `config/IC2.ini`. Поддержан профиль Experimental, пока применяется часть параметров.
 
 ## Изменения для существующих миров 26.4
+
+**Перед переходом на 26.4.19** сохраните копию мира и проверьте постройки рядом с огнём и лавой. Изменились правила возгорания. Саженцы гевеи на мицелии могут выпасть после обновления блока. Природная листва дальше четырёх блоков от опоры может опасть.
 
 **Перед переходом на 26.4.8** выключите подачу красного камня к зарядам и проверьте оставленные в мире реакторы. Промышленный TNT срабатывает и при попытке сломать его рукой. Старый активный отсчёт преобразуется в движущийся объект. Взрыв теперь учитывает материал преграды. Правила и исключения описаны в [REACTORS.md](REACTORS.md).
 
@@ -105,9 +109,11 @@
 
 ## Состояние порта
 
-Выпуск **2.8.222+26.4.18** предназначен для тестирования. Сохраните копию мира перед обновлением. Прямого переноса сохранений из 1.12.2 нет.
+Выпуск **2.8.222+26.4.19** предназначен для тестирования. Сохраните копию мира перед обновлением. Прямого переноса сохранений из 1.12.2 нет.
 
-На Fabric и NeoForge проверены 430 сеток крафта и 105 вариантов. В 96 меню совпали размеры окон, порядок и координаты 4 457 видимых слотов. Шрифт и системные элементы остались от Minecraft 26.4. Внешний вид загрузчика чанков и трансформаторов отличается от 1.12.2.
+На Fabric и NeoForge в 104 интерфейсах сверены размеры окон и расположение 4 787 слотов. При масштабе ×2 с оригиналом совпали все 588 проверенных статичных значков. При ×1 и ×3 у части значков различаются пиксели. Шрифт и системные элементы остались от Minecraft 26.4.
+
+Сохраняются [особенности учёта дробных потерь EU](ENERGY.md), [ограничения настройки рецептов](PROGRESSION.md#настройка-рецептов) и [различия генерации мира](WORLDGEN.md). Старые чанки автоматически не заполняются рудами повторно. Команды `/ic2 uu-world-scan` и `/ic2 giveCrop` пока недоступны.
 
 [План проверки](PARITY_PLAN.md) · [Реестры](COVERAGE.tsv) · [Сообщить о проблеме](https://github.com/Molox628/IndustrialCraft-2.1/issues/new)
 
@@ -169,7 +175,7 @@ python3 -B tools/check_publication.py --tracked
 
 Для повторной сборки после загрузки зависимостей есть `./build.sh --offline build`. Запустить клиент можно через `./build.sh :fabric:runClient` или `./build.sh :neoforge:runClient`. Тестовая переменная `IC2_ORIGINAL_JAR` не заменяет импорт внутри игры.
 
-Используйте `ic2-api-2.8.222+26.4.18.jar` как compileOnly для аддонов. Интерфейсы уже встроены в оба мода. В API входят узлы EU, HU и KU, устройства, жидкости и `MachineRecipes.get()`. [IMiningDrill](common/src/minecraft/java/ic2/api/item/IMiningDrill.java) использует ItemStack и BlockState текущей игры. Для собственного бура, событий лазера и взрывов подключайте в compileOnly JAR мода соответствующего загрузчика. Аддоны 1.12.2 требуют адаптации. Регистрация в энергосети пока зависит от класса реализации. JEI опционален. На Fabric и NeoForge проверен запуск с JEI 32.5.0.15 и MezzConfig 0.7.3 для соответствующего загрузчика. Работа с реальным BuildCraft не проверялась.
+Используйте `ic2-api-2.8.222+26.4.19.jar` как compileOnly для аддонов. Интерфейсы уже встроены в оба мода. В API входят узлы EU, HU и KU, устройства, жидкости и `MachineRecipes.get()`. [IMiningDrill](common/src/minecraft/java/ic2/api/item/IMiningDrill.java) использует ItemStack и BlockState текущей игры. Для собственного бура, событий лазера и взрывов подключайте в compileOnly JAR мода соответствующего загрузчика. Аддоны 1.12.2 требуют адаптации. Регистрация в энергосети пока зависит от класса реализации. JEI опционален. На Fabric и NeoForge проверен запуск с JEI 32.5.0.15 и MezzConfig 0.7.3 для соответствующего загрузчика. Работа с реальным BuildCraft не проверялась.
 
 </details>
 

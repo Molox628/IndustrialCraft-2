@@ -55,18 +55,7 @@ public final class CraftingImport {
         CraftingImport importer = new CraftingImport();
         try {
             for (String table : List.of("shaped_recipes", "shapeless_recipes", "furnace")) {
-                byte[] contents = jar.get(BASE + table + ".ini");
-                if (contents == null) throw new IOException("Missing crafting table " + table);
-                for (String raw : new String(contents, StandardCharsets.UTF_8).lines().toList()) {
-                    String line = raw.strip();
-                    if (line.isEmpty() || line.startsWith(";")) continue;
-                    int split = line.indexOf(" = ");
-                    if (split < 1) throw new IOException("Invalid crafting entry in " + table);
-                    String left = line.substring(0, split);
-                    String right = line.substring(split + 3);
-                    if (table.equals("furnace")) importer.smelt(left, right);
-                    else if (!left.contains("@filler")) importer.craft(left, right);
-                }
+                importer.read(table,jar.get(BASE + table + ".ini"),false);
             }
             // The actual match and result logic lives in the port's dynamic recipe serializers.
             for (String suffix : List.of("repair_rsh", "repair_lzh_lapis", "repair_lzh_redstone",
@@ -80,15 +69,56 @@ public final class CraftingImport {
         return importer.files;
     }
 
-    private void smelt(String source, String result) throws IOException {
+    private void read(String table, byte[] contents, boolean local) throws IOException {
+        if (contents == null) throw new IOException("Missing crafting table " + table);
+        for (String raw : new String(contents, StandardCharsets.UTF_8).lines().toList()) {
+            String line = raw.strip();
+            if (line.isEmpty() || line.startsWith(";")) continue;
+            int split = line.indexOf('=');
+            if (split < 1) throw new IOException("Invalid crafting entry in " + table);
+            String left = line.substring(0, split).strip();
+            String right = line.substring(split + 1).strip();
+            if (table.equals("furnace")) smelt(left, right, local);
+            else if (!left.contains("@filler")) craft(left, right);
+        }
+    }
+
+    static void override(Map<String,byte[]> local, Map<String,byte[]> merged) throws IOException {
+        var importer = new CraftingImport();
+        for (String table : List.of("shaped_recipes","shapeless_recipes","furnace")) {
+            var bytes = local.get(BASE + table + ".ini");
+            if (bytes == null) continue;
+            // Each canonical JSON object has exactly one of these fields. The six
+            // dynamic serializers have none and survive empty replacement files.
+            String field = switch (table) {
+                case "shaped_recipes" -> "pattern";
+                case "shapeless_recipes" -> "ingredients";
+                default -> "ingredient";
+            };
+            merged.entrySet().removeIf(entry -> entry.getKey().startsWith(GameData.RECIPE)
+                    && new String(entry.getValue(),StandardCharsets.UTF_8).contains("\"" + field + "\":"));
+            importer.read(table,bytes,true);
+        }
+        for (var entry : importer.files.entrySet()) {
+            String path = entry.getKey();
+            // The same output may have shaped and shapeless variants.
+            for (int i=2; merged.containsKey(path); i++)
+                path = entry.getKey().substring(0,entry.getKey().length()-5) + "_" + i + ".json";
+            merged.put(path,entry.getValue());
+        }
+    }
+
+    private void smelt(String source, String result, boolean local) throws IOException {
         String input = item(source);
-        if (!input.startsWith("ic2:")) return;
+        if (!local && !input.startsWith("ic2:")) return;
         var data = new LinkedHashMap<String,Object>();
         data.put("type", "minecraft:smelting");
         data.put("ingredient", input);
         data.put("result", result(result));
         int xp = result.indexOf("@xp:");
-        data.put("experience", xp < 0 ? 0.0 : Double.parseDouble(result.substring(xp + 4).strip()));
+        double experience = xp < 0 ? 0.0 : Double.parseDouble(result.substring(xp + 4).strip());
+        if (!Float.isFinite((float)experience) || experience < 0) throw new IOException("Invalid smelting XP");
+        data.put("experience", experience);
         data.put("cookingtime", 200);
         add("smelt_" + name(input), data);
     }
@@ -103,7 +133,9 @@ public final class CraftingImport {
         String[] output = spec.split("\\s+", 2)[0].split("\\*");
         var result = new LinkedHashMap<String,Object>();
         result.put("id", item(output[0]));
-        result.put("count", output.length == 1 ? 1 : Integer.parseInt(output[1]));
+        int count = output.length == 1 ? 1 : Integer.parseInt(output[1]);
+        if (count < 1 || count > 99) throw new IllegalArgumentException("Invalid output count");
+        result.put("count", count);
         return result;
     }
 

@@ -172,7 +172,7 @@ public final class IngredientProbe {
         Object index=read(Class.forName("ic2.core.uu.UuIndex"),"instance");
         Object fluid=call(read(Class.forName("ic2.core.ref.FluidName"),"uu_matter"),"getInstance");
         List<String> rows=new ArrayList<>();
-        rows.add("overclockers\tcopy\tticks\tmB\textraUuStored");
+        rows.add("overclockers\tcopy\tticks\tmB\textraUuStored\teuPerTick\teuBefore\teuAfter");
         for (int speed:new int[]{0,1,2,4}) {
             Object tile=type.newInstance();
             active.setBoolean(tile,true);
@@ -197,13 +197,15 @@ public final class IngredientProbe {
                 write(tile,"patternUu",price);
                 write(tile,"mode",single);
                 int before=(Integer)call(tank,"getFluidAmount");
+                double start=(Double)call(energy,"getEnergy");
                 int ticks=0;
                 while ((Boolean)call(output,"isEmpty")) {
                     if (++ticks>1500) throw new AssertionError("Stalled replicator");
                     update.invoke(tile);
                 }
                 int used=before-(Integer)call(tank,"getFluidAmount");
-                rows.add(speed+"\t"+copy+"\t"+ticks+"\t"+used+"\t"+read(tile,"extraUuStored"));
+                rows.add(speed+"\t"+copy+"\t"+ticks+"\t"+used+"\t"+read(tile,"extraUuStored")
+                        +"\t"+read(tile,"euPerTick")+"\t"+start+"\t"+call(energy,"getEnergy"));
                 call(output,"clear");
             }
         }

@@ -53,6 +53,17 @@ def verify(game):
         name=f'IC2_GEN_CONTAINERS_{z}'
         require(game,name,*(f'data get block {x} 224 {z}' for x in (2,5,8,11)),f'execute {conditions}run say {name}')
     print("PASS lava, water, coolant, biogas and distillate containers, full outputs, legacy hidden items and boiler bounds", flush=True)
+    # The furnace accepts heat only through its front. Both heaters point at their receiver.
+    for x,face in ((3,"down"),(8,"up")):
+        game.batch(f'setblock {x} 228 3 ic2:electric_heat_generator[facing=up]'
+                   '{ic2Energy:1000,Items:[{Slot:0b,id:"ic2:coil",count:1}]}',
+                   f'setblock {x} 229 3 ic2:blast_furnace[facing={face}]',
+                   f'item replace block {x} 229 3 container.0 with minecraft:iron_ingot')
+    game.sprint(10)
+    require(game,"IC2_BLAST_INPUT","data get block 3 229 3","data get block 8 229 3",
+            "execute unless block 3 229 3 ic2:blast_furnace{ic2Heat:0} "
+            "if block 8 229 3 ic2:blast_furnace{ic2Heat:0} run say IC2_BLAST_INPUT")
+    print("PASS blast furnace draws heat through its facing only",flush=True)
     # One hot face per source, including floor and ceiling heaters. The receivers both face the source.
     sources=(
         ('rt_heat_generator','Items:[{Slot:0b,id:"ic2:rtg_pellet",count:1}]'),

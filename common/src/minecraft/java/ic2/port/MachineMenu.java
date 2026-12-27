@@ -1,5 +1,7 @@
 package ic2.port;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.config.RecipeSettings;
 import dev.architectury.registry.menu.MenuRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
@@ -42,7 +44,7 @@ public final class MachineMenu extends AbstractContainerMenu {
         var menus = DeferredRegister.create("ic2", Registries.MENU);
         type = menus.register("machine", () -> MenuRegistry.ofExtended(
                 (id, inv, name) -> new MachineMenu(id, inv, name,
-                        new SimpleContainer(MachineLayout.SIZE), new SimpleContainerData(FIELDS * 2)),
+                        new SimpleContainer(MachineLayout.SIZE), new SimpleContainerData(dataCount(name))),
                 ByteBufCodecs.STRING_UTF8));
         menus.register();
     }
@@ -77,6 +79,15 @@ public final class MachineMenu extends AbstractContainerMenu {
             addSlot(new Slot(inventory, cell.slot(), cell.x(), cell.y(), Slot.Section.CONTAINER) {
                 @Override public boolean mayPlace(ItemStack stack) {
                     if (cell.output()) return false;
+                    if (inventory instanceof SimpleContainer && (prediction != null && prediction.isFurnace()
+                            && cell.slot() == 0 || name.equals(MachineProcessor.INDUCTION)
+                            && (cell.slot() == 0 || cell.slot() == 2))) {
+                        if (prediction != null && value(11) != 0) return false;
+                        var allowed = player.player.level().recipeAccess().propertySet(RecipeSettings.FURNACE_INPUT);
+                        if (allowed != net.minecraft.world.item.crafting.RecipePropertySet.EMPTY)
+                            return !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()
+                                    && stack.getComponentsPatch().isEmpty() && allowed.test(stack);
+                    }
                     if (processor && inventory instanceof SimpleContainer)
                         return ProcessorEntity.accepts(name,value(8),TankItem.fluid(value(INPUT_ID)),
                                 cell.slot(),stack,inventory);
@@ -105,6 +116,12 @@ public final class MachineMenu extends AbstractContainerMenu {
     }
 
     // Vanilla menu properties are signed shorts. Preserve full EU, HU, progress and capacity values.
+    static int dataCount(String name) { return FIELDS * 2 + (name.equals("batbox") ? 4 : 0); }
+
+    public double exactEnergy() {
+        return name.equals("batbox") ? StoredEnergy.fromMenu(value(0), value(1), i -> data.get(FIELDS * 2 + i)) : value(0);
+    }
+
     public int value(int key) { return (data.get(key*2) & 65535) | data.get(key*2+1) << 16; }
     public ItemStack machineStack(int index) { return inventory.getItem(index); }
     public List<String> compatibleUpgrades() {

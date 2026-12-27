@@ -1,11 +1,14 @@
 package ic2.port.energy;
 
 import dev.architectury.registry.client.gui.MenuScreenRegistry;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
+import ic2.port.client.GaugeRenderer;
 import ic2.port.client.IndustrialScreen;
+import ic2.port.logic.GaugeUnits;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -55,6 +58,10 @@ public final class StorageScreen extends IndustrialScreen<StorageMenu> {
     }
 
     private final class RedstoneButton extends Button {
+        @Override protected boolean isValidClickButton(MouseButtonInfo button) {
+            return super.isValidClickButton(button) || button.isRightMouse();
+        }
+
         RedstoneButton() {
             super(leftPos + 152, topPos + 4, 20, 20, Component.empty(), button -> request(0), DEFAULT_NARRATION);
         }
@@ -102,9 +109,9 @@ public final class StorageScreen extends IndustrialScreen<StorageMenu> {
 
     private void storage(GuiGraphicsExtractor g) {
         int eu = menu.energy(), capacity = menu.layout.capacity;
-        int width = Math.clamp(Math.round(24.0 * eu / capacity), 0, 24);
+        double stored = menu.exactEnergy();
         g.blit(GuiPipeline.TEXTURED, COMMON, leftPos+75, topPos+27, 128, 0, 32, 32, 256, 256);
-        if (width > 0) g.blit(GuiPipeline.TEXTURED, COMMON, leftPos+79, topPos+38, 132, 43, width, 9, 256, 256);
+        GaugeRenderer.fill(g, COMMON, leftPos+79, topPos+38, 132, 43, 24, 9, stored, capacity, false);
         g.text(font, Component.translatable("gui.ic2.storage.level"), leftPos+79, topPos+25, INK, false);
         g.text(font, " " + eu, leftPos+110, topPos+35, INK, false);
         g.text(font, "/" + capacity, leftPos+110, topPos+45, INK, false);
@@ -112,7 +119,9 @@ public final class StorageScreen extends IndustrialScreen<StorageMenu> {
             g.text(font, Component.translatable("gui.ic2.armor"), leftPos+8, topPos+73, INK, false);
             g.text(font, Component.translatable("gui.ic2.storage.output", (double)menu.layout.packet()), leftPos+85, topPos+60, INK, false);
         }
-        tip(g, 75, 35, 32, 16, Component.literal(eu + " / " + capacity + " EU"));
+        int x = g.mouseX() - leftPos, y = g.mouseY() - topPos;
+        if (x >= 79 && x <= 103 && y >= 38 && y <= 47)
+            g.setTooltipForNextFrame(Component.literal(GaugeUnits.energy(stored, capacity)), g.mouseX(), g.mouseY());
         for (int i = 0; i < 2; i++) {
             if (!menu.getSlot(menu.slots.size() - 2 + i).hasItem())
                 tip(g, 56, 17 + 36*i, 16, 16, Component.translatable(i == 0 ? "gui.ic2.slot.charge" : "gui.ic2.slot.discharge"));

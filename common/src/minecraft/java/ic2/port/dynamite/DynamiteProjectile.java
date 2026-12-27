@@ -123,7 +123,11 @@ final class DynamiteProjectile extends Projectile implements ItemSupplier {
     /** PointExplosion uses a fixed cube and damage, without vanilla radial falloff or knockback. */
     private void explode(ServerLevel server) {
         var owner = getOwner() instanceof LivingEntity living ? living : null;
-        if (Explosions.cancelled(server, this, position(), Dynamite.POWER, owner, 0, 1.0)) return;
+        if (Explosions.cancelled(server, this, position(), Dynamite.POWER, owner, 0, 1.0)) {
+            // In 2.8.222 the IC2 event canceled the target calculation, but the sound still ran.
+            playBlast(server);
+            return;
+        }
         var calculator = new ExplosionDamageCalculator();
         var damage = server.damageSources().explosion(this, owner);
         var blast = new ServerExplosion(server, this, damage, calculator, position(), Dynamite.POWER, true,
@@ -165,7 +169,11 @@ final class DynamiteProjectile extends Projectile implements ItemSupplier {
             if (random.nextInt(3) == 0 && server.isEmptyBlock(pos) && server.getBlockState(pos.below()).isSolidRender())
                 server.setBlockAndUpdate(pos, BaseFireBlock.getState(server, pos));
         gameEvent(GameEvent.EXPLODE);
-        server.sendParticles(ParticleTypes.EXPLOSION, getX(), getY(), getZ(), 1, 0, 0, 0, 0);
+        // PointExplosion used the server world's local particle listeners, which never sent a burst.
+        playBlast(server);
+    }
+
+    private void playBlast(ServerLevel server) {
         float pitch = (1F + (random.nextFloat() - random.nextFloat()) * .2F) * .7F;
         server.playSound(null, getX(), getY(), getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.BLOCKS, 4, pitch);
     }

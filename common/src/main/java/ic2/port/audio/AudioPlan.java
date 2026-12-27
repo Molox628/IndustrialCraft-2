@@ -106,12 +106,6 @@ final class AudioPlan {
         return after == 0 ? FINISHED : -1;
     }
 
-    /** A late chunk watch has no preceding start packet. Recover the operation once
-     * on first sight, but never retrigger it after the clip ends or while paused. */
-    static boolean beginOperation(int event, boolean firstObservation, boolean active) {
-        return event == START || event < 0 && firstObservation && active;
-    }
-
     static final String TELE_USE = "Machines/Teleporter/TeleUse.ogg";
     static final int COOLDOWN = 20;
     static final int FLASH = 32;
@@ -125,10 +119,9 @@ final class AudioPlan {
         return paused || eu <= 0 ? 0 : scrap > 0 ? 2 : 1;
     }
 
-    /** Maintaining induction heat costs one EU and lights the front. Only a real smelt
-     * consumes the additional 15 EU that starts the operating sound. */
-    static int inductionState(boolean active, int energyUsed) {
-        return active && energyUsed >= 15 ? 1 : 0;
+    // Keep block event 118 compatible with servers that send periodic running updates.
+    static int inductionEvent(int code) {
+        return code == 1 ? START : IDLE;
     }
 
     // The legacy Geiger compares the raw reactor output (unscaled EU/t divided by five).
@@ -147,18 +140,58 @@ final class AudioPlan {
         };
     }
 
+    // Item and tile events in 2.8.222 use a 20-block horizontal gate, after truncation.
+    static boolean eventInRange(double dx, double dz) {
+        long x = (int) dx, z = (int) dz;
+        return x * x + z * z <= 400;
+    }
+
+    // AudioSourceClient compares consecutive real gains, even if the device volume did not change.
+    static boolean gainChanged(float previous, float current) {
+        return current <= 0 || Math.abs(previous / current - 1f) > .06;
+    }
+
+    // Electric furnaces intentionally ignore event 2. A one-tick recipe produces
+    // both START and FINISHED between two client ticks and must keep the start cue.
+    static int mergeEvent(String name, int pending, int incoming) {
+        return name.equals("electric_furnace") && incoming == FINISHED ? pending : incoming;
+    }
+
+    // A completed batch can flow straight into the next. Only an interruption
+    // or an idle packet stops the electric furnace. Heat alone never starts induction.
+    static boolean furnaceRunning(int event, boolean previous, boolean lit) {
+        return switch (event) {
+            case START -> true;
+            case INTERRUPTED, IDLE -> false;
+            default -> lit && previous;
+        };
+    }
+
+    // Legacy heap comparisons discount only the left operand, then truncate the difference.
+    // This is intentionally asymmetric and must not be used for sorting.
+    static int compareSources(float gain, boolean culled, float otherGain) {
+        float adjusted = culled ? gain * .9f : gain;
+        return (int)((adjusted - otherGain) * 128f);
+    }
+
     record Settings(boolean enabled, double volume, double fadeDistance, int sourceCount) {
         Settings {
             volume = Math.clamp(volume, 0, 1);
             enabled &= sourceCount > 6 && volume > 0 && fadeDistance > 0;
         }
-        double radius() { return enabled ? 1.2 * fadeDistance : 0; }
+        // Muting a live source does not change its physical range.
+        double radius() { return 1.2f * (float)fadeDistance; }
+
+        // Quick sounds get the IC2 volume only once. Their native linear attenuation
+        // is separate from the block occlusion applied to persistent sources.
+        float oneShot() { return enabled ? (float)volume : 0; }
 
         // AudioSourceClient uses a one-block reference distance and 1.2 default source gain.
         double gain(double distance) {
             if (!enabled || distance > radius()) return 0;
-            double falloff = distance <= 1 ? 1 : (radius() - distance) / (radius() - 1);
-            return 1.2 * volume * falloff;
+            float max = (float)radius();
+            float falloff = distance <= 1 ? 1 : 1 - ((float)distance - 1) / (max - 1);
+            return Math.max(0, falloff * 1.2f * (float)volume);
         }
         float output(double gain) { return (float)(volume * Math.clamp(gain, 0, 1)); }
     }

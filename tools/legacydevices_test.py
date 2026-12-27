@@ -59,6 +59,19 @@ def verify(game):
             " if items block 13 141 3 container.0 ic2:matter run say IC2_LOCKED_UU")
     game.batch("fill 1 141 1 13 142 5 air")
 
+    # An integer receiver must let the hopper take the unspent fraction.
+    for block in ("mass_fabricator", "uu_assembly_bench"):
+        game.batch(f"setblock 3 141 3 ic2:{block}", "setblock 3 140 3 minecraft:hopper[facing=down]",
+                   "item replace block 3 141 3 container.3 with ic2:re_battery[custom_data={ic2Charge:100,ic2ChargeFraction:0.75d}]")
+        game.sprint(12)
+        marker = "IC2_TAIL_" + block
+        require(game, marker, "data get block 3 141 3", "data get block 3 140 3",
+                f"execute if block 3 141 3 ic2:{block}{{eu:100}} unless items block 3 141 3 container.3 *"
+                " if items block 3 140 3 container.0 ic2:re_battery[custom_data~{ic2ChargeFraction:0.75d}]"
+                ' unless data block 3 140 3 Items[0].components."minecraft:custom_data".ic2Charge'
+                f" run say {marker}")
+        game.batch("fill 3 140 3 3 141 3 air")
+
     # Reach every result through the actual registry and inventory. No crafting table fallback.
     table = IMPORTED / "ic2/legacy-assembly.tsv"
     if not available(table):

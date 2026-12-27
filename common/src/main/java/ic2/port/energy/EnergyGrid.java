@@ -26,6 +26,12 @@ public final class EnergyGrid {
     public interface PacketLimits {
         int packetLimit(int index, int nominal);
     }
+    /** Optional internal receiver for packets with a whole source debit and fractional cable loss.
+     * Implementations must accept the full credit up to their previously advertised demand. */
+    public interface FractionalSink extends EnergyNode {
+        boolean acceptsMilliEu();
+        void insertMilliEu(long amount);
+    }
     public record Exposure(Map<Point, Integer> excess) {}
     /** Per-port side masks are sampled by the server from physical add-on blocks. */
     public record Access(int inputs, int outputs) {}
@@ -40,8 +46,8 @@ public final class EnergyGrid {
         private long input, output;
         private long peak;
 
-        public long input() { return input; }
-        public long output() { return output; }
+        public double input() { return input / 1000.0; }
+        public double output() { return output / 1000.0; }
         public int voltage() {
             // Unlike the endpoint rating, this legacy readout can be -1 for a 1 or 2 EU packet.
             return EnergyNode.voltage(peak / 1000.0);
@@ -59,20 +65,20 @@ public final class EnergyGrid {
         private Map<Point, Point> aliases = Map.of();
 
         /** Null means that this position was not watched or was not in the network. */
-        public Measurement measurement(Point point) { return watched.contains(point) ? read(point, false) : null; }
+        public Measurement measurement(Point point) { return watched.contains(point) ? read(point) : null; }
 
         /** Add-ons can request the last tick after distribution, without pre-registering a meter. */
         public NodeStats stats(Point point) {
             if (flows.isEmpty()) return NodeStats.IDLE;
-            var result = read(point, true);
-            return new NodeStats(result.input / 1000.0, result.output / 1000.0, result.voltage());
+            var result = read(point);
+            return new NodeStats(result.input(), result.output(), result.voltage());
         }
 
-        private Measurement read(Point point, boolean precise) {
+        private Measurement read(Point point) {
             Point anchor = aliases.getOrDefault(point, point);
             var result = new Measurement();
             for (Flow flow : flows) {
-                long amount = precise ? flow.milliEu : flow.amount;
+                long amount = flow.milliEu;
                 if (anchor.equals(flow.source)) result.record(0, amount, flow.peak);
                 else if (anchor.equals(flow.target)) result.record(amount, 0, flow.peak);
                 else for (Step step = flow.last; step.previous() != null; step = step.previous())
@@ -88,15 +94,15 @@ public final class EnergyGrid {
         public final Set<Point> stripped = new HashSet<>();
         public final Map<Point, Integer> overloaded = new HashMap<>();
         public final List<Exposure> exposures = new ArrayList<>();
-        public long delivered;
-        public long lost;
+        public double delivered;
+        public double lost;
     }
 
     /** One record per used path, even for multiple packets. Never references live endpoints. */
     private static final class Flow {
         final Point source, target;
         final Step last;
-        long amount, milliEu, peak;
+        long milliEu, peak;
         boolean dangerous;
 
         Flow(Point source, Point target, Step last) {
@@ -236,31 +242,45 @@ public final class EnergyGrid {
                         if (limit != null) room = Math.min(room, limit);
                     }
                     long input = Math.min(room, packet - lineLoss);
-                    int sent = Math.min(wanted, left - loss);
-                    // A genuine fractional packet can settle the last whole EU of
-                    // accumulated losses. Check that its destination would accept it.
-                    // Otherwise even a 1 EU/t source would stall permanently at 1 EU owed.
-                    boolean settle = sent == 0;
-                    int offered = settle ? 1 : sent;
-                    int rejected = sink.injectEnergy(route.direction(), offered, EnergyNode.voltage(input / 1000.0), settle);
-                    if (rejected < 0 || rejected > offered)
-                        throw new IllegalStateException("Invalid EU rejection " + rejected + " of " + offered);
-                    if (rejected == offered) continue;
-                    int amount = sent - rejected;
-                    long accepted = rejected > 0 ? Math.min(input, amount * 1000L) : input;
+                    long accepted;
+                    int debit, amount;
+                    // A complete packet can pay its loss immediately without rounding either side.
+                    // Keep the source's outstanding debt for its next whole-only receiver.
+                    if (!roundDown && packet == left * 1000L && input + lineLoss == packet
+                            && sink instanceof FractionalSink precise && precise.acceptsMilliEu()) {
+                        precise.insertMilliEu(input);
+                        debit = left;
+                        accepted = input;
+                        amount = (int)((accepted + 999) / 1000);
+                        report.delivered += accepted / 1000.0;
+                        report.lost += lineLoss / 1000.0;
+                    } else {
+                        int sent = Math.min(wanted, left - loss);
+                        // A fractional packet can settle a whole EU of accrued losses. Check that
+                        // its destination would accept it, even for a 1 EU/t source.
+                        boolean settle = sent == 0;
+                        int offered = settle ? 1 : sent;
+                        int rejected = sink.injectEnergy(route.direction(), offered, EnergyNode.voltage(input / 1000.0), settle);
+                        if (rejected < 0 || rejected > offered)
+                            throw new IllegalStateException("Invalid EU rejection " + rejected + " of " + offered);
+                        if (rejected == offered) continue;
+                        amount = sent - rejected;
+                        accepted = rejected > 0 ? Math.min(input, amount * 1000L) : input;
+                        if (!roundDown) remainder = (int)(resistance % 1000);
+                        debit = amount + loss;
+                        report.delivered += amount;
+                        report.lost += loss;
+                        if (rejected > 0) demand.remove(sink);
+                    }
                     long conducted = accepted + lineLoss;
                     packet -= conducted;
                     available -= conducted;
-                    if (wanted == sent || rejected > 0 || accepted == room) demand.remove(sink);
-                    else {
+                    if (wanted <= amount || accepted == room) demand.remove(sink);
+                    else if (demand.containsKey(sink)) {
                         demand.put(sink, wanted - amount);
                         if (!roundDown) physicalDemand.put(sink, room - accepted);
                     }
-                    if (!roundDown) remainder = (int)(resistance % 1000);
-                    int debit = amount + loss;
                     left -= debit;
-                    report.delivered += amount;
-                    report.lost += loss;
                     if (traffic == null) traffic = new Flow[routes.size()];
                     Flow flow = traffic[path];
                     if (flow == null) {
@@ -268,7 +288,6 @@ public final class EnergyGrid {
                         traffic[path] = flow;
                         report.flows.add(flow);
                     }
-                    flow.amount += amount;
                     flow.milliEu += accepted;
                     flow.peak = Math.max(flow.peak, conducted);
                     if (effects && (conducted > last.effectLimit() * 1000L

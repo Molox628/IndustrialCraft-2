@@ -24,7 +24,7 @@ final class UpgradeFilter implements Predicate<ItemStack> {
             "light_blue", "light_gray", "lime", "magenta", "orange", "pink", "purple", "red", "white", "yellow");
     private static final int SAMPLE_LIMIT = 8 * 1024;
     private static final List<String> VOLATILE = List.of("damage", "charge", "energy", "advDmg",
-            "ic2Charge", "ic2Energy", "ic2StoredEu");
+            "ic2Charge", "ic2ChargeFraction", "ic2Energy", "ic2StoredEu", "ic2StoredEuFraction");
     private record Cached(CustomData tag, UpgradeFilter filter) {}
     private static final Map<ItemStack, Cached> CACHE = new WeakHashMap<>();
 

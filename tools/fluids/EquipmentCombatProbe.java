@@ -425,6 +425,11 @@ final class EquipmentCombatProbe extends ServerPlayer {
 
     // The isolated fixture has no network connection. Key transmission is tested in EquipmentProbe.
     @Override public void sendOverlayMessage(Component text) {}
+    private final java.util.Set<String> chat = new java.util.HashSet<>();
+    @Override public void sendSystemMessage(Component text) {
+        if (text.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tr)
+            chat.add(tr.getKey());
+    }
 
     private void replayGear() throws Exception {
         var state = ic2.port.equipment.Controls.class.getDeclaredMethod("state",ServerPlayer.class);
@@ -438,6 +443,8 @@ final class EquipmentCombatProbe extends ServerPlayer {
             boolean helmet = action.equals("helmet"), flight = action.equals("fly");
             var slot = helmet ? HEAD : flight ? CHEST : MAINHAND;
             if (field[6].equals("0")) {
+                // LegacyArmorProbe.wearables measured at Y=64. Y=215 is above electric thrust.
+                if (flight) setPos(.5, 64, .5);
                 for (var part : SLOTS) setItemSlot(part,ItemStack.EMPTY);
                 setItemSlot(MAINHAND,ItemStack.EMPTY);
                 mode = field[5].equals("1") ? GameType.CREATIVE : GameType.SURVIVAL;
@@ -461,7 +468,17 @@ final class EquipmentCombatProbe extends ServerPlayer {
                 case "rightClick" -> stack.use(level(),this,InteractionHand.MAIN_HAND);
                 case "mine" -> stack.mineBlock(level(),Blocks.STONE.defaultBlockState(),POS,this);
                 case "helmet" -> stack.inventoryTick(level(),this,HEAD);
-                case "fly" -> ic2.port.equipment.JetpackAttachment.tick(this);
+                case "fly" -> {
+                    if (field[6].equals("0")) {
+                        int ceiling = field[0].equals("quantum_chestplate") ? 284 : 200;
+                        setPos(.5, ceiling, .5);
+                        ic2.port.equipment.JetpackAttachment.tick(this);
+                        check(getDeltaMovement().y == 0 && eu(stack) == Integer.parseInt(field[3]),
+                                "lift or payment at grounded ceiling " + field[0]);
+                        setPos(.5, 64, .5);
+                    }
+                    ic2.port.equipment.JetpackAttachment.tick(this);
+                }
                 default -> throw new AssertionError(row);
             }
             int expected = Integer.parseInt(field[9]);
@@ -479,6 +496,8 @@ final class EquipmentCombatProbe extends ServerPlayer {
             }
         }
         keys.setInt(controls,0);
+        for (String prefix : java.util.List.of("ic2.hud.vision.", "ic2.hover."))
+            check(chat.stream().anyMatch(key -> key.startsWith(prefix)), "missing chat message " + prefix + chat);
         System.out.println("IC2_GEAR_REFERENCE_PASS 504 tool, helmet, key and flight states");
     }
 

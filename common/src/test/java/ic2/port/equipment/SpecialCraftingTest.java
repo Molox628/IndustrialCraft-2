@@ -56,11 +56,11 @@ class SpecialCraftingTest {
         assertEquals(.6, flight(30000, true, .55, 80).velocityY(), 1e-6);
         assertEquals(.07, flight(30000, true, 0, 187.5).velocityY(), 1e-6);
         assertEquals(0, flight(30000, true, 0, 200).velocityY());
-        assertEquals(0, JetpackFlight.step(30000, true, false, true, false, 0, 80, 256).cost());
+        assertEquals(0, JetpackFlight.step(30000, true, false, true, false, 0, 80).cost());
     }
 
     private static JetpackFlight flight(int charge, boolean jump, double speed, double y) {
-        return JetpackFlight.step(charge, false, false, jump, false, speed, y, 256);
+        return JetpackFlight.step(charge, false, false, jump, false, speed, y);
     }
 
     @Test void hoverLimitsVerticalAccelerationAndRespectsExistingMomentum() {
@@ -75,6 +75,6 @@ class SpecialCraftingTest {
     }
 
     private static JetpackFlight hover(boolean jump, boolean sneak, double speed) {
-        return JetpackFlight.step(30000, false, true, jump, sneak, speed, 80, 256);
+        return JetpackFlight.step(30000, false, true, jump, sneak, speed, 80);
     }
 }

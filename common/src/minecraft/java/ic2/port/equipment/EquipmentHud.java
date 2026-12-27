@@ -91,7 +91,7 @@ final class EquipmentHud {
             String name = key.getPath();
             if (stack.getItem() instanceof ElectricDevice cell) {
                 if (name.equals("single_use_battery")) return List.of(Component.literal(cell.capacity() + " EU"));
-                var energy = Component.literal(HudReadout.charge(EnergizedItem.charge(stack), cell.capacity()));
+                var energy = Component.literal(HudReadout.charge(EnergizedItem.exactCharge(stack), cell.capacity()));
                 if (!(stack.getItem() instanceof ChargedGear tool) || tool.gear.scannerRadius() > 0
                         || tool.gear == Gear.ELECTRIC_WRENCH || tool.gear == Gear.NIGHTVISION_GOGGLES)
                     return List.of(energy);

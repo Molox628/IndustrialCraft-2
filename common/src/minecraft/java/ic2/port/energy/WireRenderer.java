@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.architectury.registry.client.rendering.BlockEntityRendererRegistry;
 import ic2.port.materials.ConstructionWall;
 import ic2.port.client.PrintedFaces;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.BlockModelRenderState;
 import net.minecraft.client.renderer.block.BlockModelResolver;
@@ -13,8 +14,11 @@ import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** Reuse the loaded foam/wall models so resource packs and obscurator samples also cover cables. */
@@ -43,6 +47,19 @@ public final class WireRenderer implements BlockEntityRenderer<WireEntity, WireR
         state.casing.clear();
         state.faces.extract(wire, wire.skins());
         if (!wire.isFoamed()) return;
+        models.update(state.casing, casingState(wire), DISPLAY);
+    }
+
+    /** Only an upper-face print replaces the particle material, regardless of the face struck. */
+    public static BlockState debrisState(ClientLevel level, BlockPos pos, BlockState state) {
+        if (!(state.getBlock() instanceof WireBlock)) return null;
+        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof WireEntity wire)
+                || wire.isRemoved() || wire.getBlockState() != state || !wire.isFoamed()) return state;
+        var top = wire.skins().sides().get(Direction.UP);
+        return wire.hardened() && top != null && top.valid() ? top.state() : casingState(wire);
+    }
+
+    private static BlockState casingState(WireEntity wire) {
         var skin = wire.casing();
         if (wire.hardened()) {
             if (wire.surface() > 0) {
@@ -50,7 +67,7 @@ public final class WireRenderer implements BlockEntityRenderer<WireEntity, WireR
                 skin = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(sample)).defaultBlockState();
             } else skin = ConstructionWall.paint(skin, wire.foamColor());
         }
-        models.update(state.casing, skin, DISPLAY);
+        return skin;
     }
     @Override public void submit(State state, PoseStack pose, SubmitNodeCollector output, CameraRenderState camera) {
         if (state.casing.isEmpty()) return;

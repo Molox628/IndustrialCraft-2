@@ -1,5 +1,6 @@
 package ic2.port.processing;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import java.util.HashSet;
@@ -17,13 +18,13 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
@@ -42,7 +43,7 @@ public final class ProcessingContent {
         var types = DeferredRegister.create("ic2", Registries.BLOCK_ENTITY_TYPE);
         for (String name : List.of("induction_furnace", "solid_canner", "fluid_bottler")) {
             var block = blocks.register(name, () -> new ProcessingBlock(name));
-            items.register(name, () -> new BlockItem(block.get(), item(name).useBlockDescriptionPrefix()));
+            items.register(name, () -> new BlockItem(block.get(), item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name))));
         }
         type = types.register("processing", () -> {
             var all = new HashSet<Block>();
@@ -54,10 +55,11 @@ public final class ProcessingContent {
         types.register();
     }
 
-    static final class ProcessingBlock extends BaseEntityBlock {
+    static final class ProcessingBlock extends IndustrialMachineBlock {
         final String name;
         ProcessingBlock(String name) {
-            super(Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(name)))
+            super(Properties.of().mapColor(MapColor.METAL)
+                .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                     .strength(2,10).pushReaction(PushReaction.IMMOVEABLE));
             this.name = name;
             registerDefaultState(defaultBlockState().setValue(HORIZONTAL_FACING, Direction.NORTH).setValue(LIT, false));

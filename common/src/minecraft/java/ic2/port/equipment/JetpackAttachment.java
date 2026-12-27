@@ -53,7 +53,7 @@ public final class JetpackAttachment {
         if (armor.isEmpty() || pack.isEmpty() || !plate) return ItemStack.EMPTY;
         var result = armor.copyWithCount(1);
         CustomData.update(DataComponents.CUSTOM_DATA, result, tag -> tag.putBoolean(ATTACHED, true));
-        EnergizedItem.addCraftingCharge(result, EnergizedItem.charge(pack));
+        EnergizedItem.addCraftingCharge(result, EnergizedItem.exactCharge(pack));
         return result;
     }
 
@@ -63,7 +63,7 @@ public final class JetpackAttachment {
         if (!broken.isBroken() || broken.getCount()!=1 || cell(broken) == null
                 || !player.getItemBySlot(EquipmentSlot.CHEST).isEmpty()) return;
         var pack = new ItemStack(BuiltInRegistries.ITEM.getValue(EquipmentContent.id(Gear.JETPACK_ELECTRIC.id())));
-        EnergizedItem.addCraftingCharge(pack, EnergizedItem.charge(broken));
+        EnergizedItem.addCraftingCharge(pack, EnergizedItem.exactCharge(broken));
         player.setItemSlot(EquipmentSlot.CHEST, pack);
     }
 
@@ -95,10 +95,10 @@ public final class JetpackAttachment {
             CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
                 if (nextHover) tag.putBoolean(HOVER, true); else tag.remove(HOVER);
             });
-            player.sendOverlayMessage(Component.translatable("ic2.hover." + (nextHover ? 1 : 0)));
+            player.sendSystemMessage(Component.translatable("ic2.hover." + (nextHover ? 1 : 0)));
         }
         var step = JetpackFlight.step(kind, charge, capacity, player.onGround(), stepHover, Controls.jump(player),
-                player.isShiftKeyDown(), player.getDeltaMovement().y, player.getY(), player.level().getMaxY() + 1);
+                player.isShiftKeyDown(), player.getDeltaMovement().y, player.getY());
         if (step == null) return 0;
         if (Controls.forward(player)) player.moveRelative(.02F, new Vec3(0, 0, step.forward()));
         var movement = player.getDeltaMovement();

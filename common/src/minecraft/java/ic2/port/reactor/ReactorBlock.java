@@ -1,5 +1,8 @@
 package ic2.port.reactor;
 
+import ic2.port.materials.IndustrialMachineBlock;
+import java.util.List;
+import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -30,6 +33,8 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 class ReactorBlock extends Block {
+    private static final ScopedValue<BlockEntity> DETACHING = ScopedValue.newInstance();
+
     enum Role { CORE, CHAMBER, VESSEL, HATCH, REDSTONE, PORT, EXCHANGER, INJECTOR }
 
     final Role role;
@@ -58,6 +63,8 @@ class ReactorBlock extends Block {
     }
 
     @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
+        if (role == Role.CHAMBER || role == Role.PORT || role == Role.REDSTONE || role == Role.HATCH)
+            return defaultBlockState();
         Direction look=facing()==FACING ? context.getNearestLookingDirection() : context.getHorizontalDirection();
         return defaultBlockState().setValue(facing(),look.getOpposite());
     }
@@ -86,7 +93,10 @@ class ReactorBlock extends Block {
             else if (server.getBlockState(neighbor).is(ReactorContent.core.get())) return;
         }
         if (missingNeighbor) server.scheduleTick(pos, this, 20);
-        else server.destroyBlock(pos, true); // Vanilla owns the only drop. Chambers never own the core's inventory.
+        else if (server.getBlockEntity(pos) instanceof ReactorAccessEntity chamber) {
+            // Detachment returns the intact chamber. Manual mining follows the normal casing rule.
+            ScopedValue.where(DETACHING, chamber).run(() -> server.destroyBlock(pos, true));
+        }
     }
 
     @Override protected BlockState rotate(BlockState state, Rotation rotation) {
@@ -149,6 +159,13 @@ class ReactorBlock extends Block {
         if (role == Role.PORT && level.getBlockEntity(pos) instanceof ReactorPortEntity port)
             return port.useCell(stack, player, hand);
         return InteractionResult.TRY_WITH_EMPTY_HAND;
+    }
+
+    @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
+        var drops = super.getDrops(state, context);
+        if (DETACHING.isBound() && DETACHING.get() == context.getOptionalParameter(
+                net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY)) return drops;
+        return IndustrialMachineBlock.salvage(state, context, drops);
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,

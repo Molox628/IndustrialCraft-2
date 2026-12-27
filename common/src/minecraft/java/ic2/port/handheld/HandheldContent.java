@@ -61,7 +61,7 @@ public final class HandheldContent {
     }
 
     public static void scan(ServerPlayer player, InteractionHand hand, int radius) {
-        AudioContent.play(player.level(), player.blockPosition(), "Tools/ODScanner.ogg");
+        AudioContent.hand(player, "Tools/ODScanner.ogg");
         open(player, hand, false, (id, inventory, code, tool) -> {
             var menu = new InstrumentMenu(id, inventory, code, tool, null);
             menu.found(OreScanner.scan(player.level(), player.blockPosition(), radius));

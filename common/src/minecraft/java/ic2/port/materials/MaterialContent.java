@@ -21,6 +21,7 @@ import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
 
 public final class MaterialContent {
     private static final List<String> METALS = List.of("tin", "lead", "uranium");
@@ -39,6 +40,13 @@ public final class MaterialContent {
 
     private static Item.Properties properties(String name) {
         return new Item.Properties().setId(ResourceKey.create(Registries.ITEM, id(name)));
+    }
+
+    /** A pack may provide a specific smelt for an item that also belongs to an ore tag. */
+    public static String furnaceKey(ItemStack stack, String id) {
+        if (id.startsWith("minecraft:") || id.startsWith("ic2:")
+                || ic2.port.logic.Recipes.find("electric_furnace", 0, id) != null) return id;
+        return recipeKey(stack, id);
     }
 
     /** OreDictionary inputs are optional, notably silver, which IC2 itself does not generate. */
@@ -82,6 +90,15 @@ public final class MaterialContent {
             var block = blocks.register(name, () -> {
                 boolean ore = name.endsWith("_ore");
                 var settings = BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(name)));
+                // BlockOre included the storage blocks and machine casings. Both scaffold
+                // variants used the constructor's wood color, including the iron scaffold.
+                settings.mapColor(switch (name) {
+                    case "foam", "reinforced_foam" -> MapColor.WOOL;
+                    case "iron_scaffold", "reinforced_iron_scaffold" -> MapColor.WOOD;
+                    case "reinforced_glass" -> MapColor.NONE;
+                    case "luminator_flat" -> MapColor.METAL;
+                    default -> MapColor.STONE;
+                });
                 if (name.equals("foam") || name.equals("reinforced_foam")) return new Foam(settings, name.equals("reinforced_foam"));
                 if (name.equals("reinforced_glass")) return new Block(settings.noOcclusion().strength(5, 108).sound(BlockSoundSets.GLASS));
                 if (name.equals("reinforced_stone")) return new Block(settings.requiresCorrectToolForDrops().strength(80, 180));
@@ -107,6 +124,7 @@ public final class MaterialContent {
             if (name.equals("wall")) {
                 var printed = blocks.register("printed_wall", () -> new ConstructionWall.Printed(
                         BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, id("printed_wall")))
+                                .mapColor(MapColor.METAL)
                                 .overrideDescription(block.get().getDescriptionId()).overrideLootTable(block.get().getLootTable())));
                 WallEntity.type = types.register(name, () -> new net.minecraft.world.level.block.entity.BlockEntityType<>(
                         WallEntity::new, java.util.Set.of(printed.get())));

@@ -390,7 +390,7 @@ public final class Machine {
 
     private void complete(Slots slots, Recipe recipe) {
         output(slots, recipe, true);
-        if (furnace != null) furnace.smelt(recipe.outputs().getFirst());
+        if (furnace != null) furnace.smelt(recipe);
         String container = remainingContainer(recipe);
         if (container == null) consume(slots, 0, recipe.input().count());
         else slots.set(0,container,1);

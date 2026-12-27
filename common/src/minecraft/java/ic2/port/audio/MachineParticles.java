@@ -15,9 +15,9 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 
 /** Particle rates and offsets from the 2.8.222 client tile ticks. */
 final class MachineParticles {
-    private static final DustParticleOptions BLUE = new DustParticleOptions(0x0000ff, 1);
+    private static final DustParticleOptions BLUE = new TeleporterDust(false);
 
-    private static final DustParticleOptions GREEN = new DustParticleOptions(0x00ff00, 1);
+    private static final DustParticleOptions GREEN = new TeleporterDust(true);
 
     static void tick(ClientLevel level, BlockPos pos, BlockState state, String name, int signal) {
         var random = level.getRandom();
@@ -28,7 +28,7 @@ final class MachineParticles {
                     double x = pos.getX() + .2 + random.nextFloat() * .6;
                     double y = pos.getY() + .9 + random.nextFloat() * .2;
                     double z = pos.getZ() + .2 + random.nextFloat() * .6;
-                    level.addParticle(ParticleTypes.SMOKE, x, y, z, 0, 0, 0);
+                    level.addParticle(MachineSmoke.LOCAL, x, y, z, 0, 0, 0);
                 }
             }
             case "generator", "iron_furnace", "coke_kiln" -> {
@@ -42,7 +42,7 @@ final class MachineParticles {
                     double offset = random.nextFloat() * .625 - .3125;
                     if (side.getAxis() == Direction.Axis.X) z += offset;
                     else x += offset;
-                    level.addParticle(ParticleTypes.SMOKE, x, y, z, 0, 0, 0);
+                    level.addParticle(MachineSmoke.LOCAL, x, y, z, 0, 0, 0);
                     level.addParticle(ParticleTypes.FLAME, x, y, z, 0, 0, 0);
                 }
                 if (!name.equals("generator") && random.nextDouble() < .1)
@@ -69,7 +69,7 @@ final class MachineParticles {
     private static void heat(ClientLevel level, BlockPos pos, int heatThousands) {
         // The flame threshold draw follows all smoke positions, even for an empty burst.
         int density = level.getRandom().nextInt(heatThousands);
-        scatter(level, pos, ParticleTypes.SMOKE, pos.getY() + .95, density);
+        scatter(level, pos, MachineSmoke.LOCAL, pos.getY() + .95f, density);
         int threshold = 3 + level.getRandom().nextInt(4);
         if (density > threshold) {
             scatter(level, pos, ParticleTypes.FLAME, pos.getY() + 1, density - threshold);

@@ -72,6 +72,7 @@ final class LaserProbe extends ServerPlayer {
             player.energyAndRange();
             player.patterns();
             player.impacts();
+            player.fireRolls();
             player.vetoes();
             player.checkPermissions();
             player.livingTarget();
@@ -262,6 +263,59 @@ final class LaserProbe extends ServerPlayer {
         tick(4);
         check(level().isEmptyBlock(AT) && level().getEntitiesOfClass(ItemEntity.class, AREA).isEmpty(), "burned wood");
         clean();
+    }
+
+    private void fireRolls() {
+        Block wood=BuiltInRegistries.BLOCK.getOptional(Identifier.parse("ic2:rubber_wood")).orElseThrow();
+        Block wool=BuiltInRegistries.BLOCK.getOptional(Identifier.parse("minecraft:white_wool")).orElseThrow();
+        check(wood.defaultBlockState().ignitedByLava() && wool.defaultBlockState().ignitedByLava()
+                && !Blocks.STONE.defaultBlockState().ignitedByLava(),"fire materials");
+        for (int roll:List.of(0,9)) {
+            fireRoll(wood,roll,false,true,false);
+            fireRoll(Blocks.STONE,roll,false,true,false);
+            // The test mod supplies a smelting recipe with a flammable input and a placeable output.
+            fireRoll(wool,roll,true,true,false);
+        }
+        fireRoll(wood,0,false,false,false);
+        fireRoll(wood,0,false,true,true);
+        System.out.println("IC2_LASER_FIRE_PASS cases=8 rolls=7");
+    }
+
+    private void fireRoll(Block target,int roll,boolean smelt,boolean support,boolean veto) {
+        String label=target+" roll="+roll+" support="+support+" smelt="+smelt+" veto="+veto;
+        check(level().isEmptyBlock(AT.below()),"support occupied "+label);
+        if (support) place(AT.below(),Blocks.STONE);
+        place(AT,target);
+        int cost=smelt?2500:100;
+        fire(smelt?4:1,cost,cost,1,0,null);
+        var beam=shots.getFirst();
+        Consumer<LaserEvent.LaserHitsBlockEvent> hit=e->{
+            if (e.lasershot!=beam || !e.pos.equals(AT)) return;
+            e.dropChance=1;
+            if (veto) e.setCanceled(true);
+        };
+        LaserEvent.HIT_BLOCK.register(hit);
+        try {
+            try (var forced=new LaserFireRoll(roll)) {
+                tick(5);
+                forced.verify(veto?0:1,label);
+            }
+            boolean burns=!veto && !smelt && support && target!=Blocks.STONE && roll==0;
+            Block result=veto?target:smelt?Blocks.GLASS:burns?Blocks.FIRE:Blocks.AIR;
+            var state=level().getBlockState(AT);
+            check(state.is(result),label+" result="+state);
+            var drops=level().getEntitiesOfClass(ItemEntity.class,AREA);
+            if (veto || smelt) check(drops.isEmpty(),label+" unexpected drops "+drops);
+            else {
+                var item=target==Blocks.STONE?Items.COBBLESTONE:target.asItem();
+                check(drops.size()==1 && drops.getFirst().getItem().is(item)
+                        && drops.getFirst().getItem().getCount()==1,label+" drops "+drops);
+            }
+            System.out.println("IC2_LASER_FIRE "+label+" result="+state+" drops="+drops.size());
+        } finally {
+            LaserEvent.HIT_BLOCK.unregister(hit);
+            clean();
+        }
     }
 
     private void vetoes() {

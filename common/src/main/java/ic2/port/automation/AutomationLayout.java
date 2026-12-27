@@ -12,6 +12,38 @@ public record AutomationLayout(Automation kind, boolean recovery, int width, int
         public boolean output() { return role == Role.OUTPUT || role == Role.RECOVERY; }
     }
 
+    /** IC² GuiElement includes its last coordinate. Direct fluid handlers already use pixel counts. */
+    public record ControlArea(int action, int x, int y, int width, int height, boolean direct) {
+        public boolean contains(double mouseX, double mouseY) {
+            int extra = direct ? 0 : 1;
+            return mouseX >= x && mouseX < x+width+extra && mouseY >= y && mouseY < y+height+extra;
+        }
+        public boolean accepts(boolean leftOrRight) { return direct || leftOrRight; }
+    }
+
+    public List<ControlArea> controls() {
+        if (recovery) return List.of();
+        var result = new ArrayList<ControlArea>();
+        switch (kind) {
+            case WEIGHTED_ITEM_DISTRIBUTOR, WEIGHTED_FLUID_DISTRIBUTOR -> {
+                for (int row = 0; row < 5; row++) for (int col = 0; col < 6; col++)
+                    result.add(new ControlArea(row*6+col,63+18*col,17+18*row,16,16,false));
+            }
+            case SORTING_MACHINE -> {
+                for (int side = 0; side < 6; side++)
+                    result.add(new ControlArea(side,42,18+side*20,18,18,false));
+            }
+            case FLUID_DISTRIBUTOR -> result.add(new ControlArea(0,117,58,19,9,true));
+            case FLUID_REGULATOR -> {
+                for (int i = 0; i < 8; i++) result.add(new ControlArea(i,102+10*(i%4),i<4?44:68,9,9,true));
+                result.add(new ControlArea(8,151,44,11,9,true));
+                result.add(new ControlArea(9,151,68,11,9,true));
+            }
+            case BATCH_CRAFTER -> {}
+        }
+        return List.copyOf(result);
+    }
+
     // Distinct from all valid per-machine events.
     public static final int PAGE = 63;
     private static final int[] RATE = {1000,100,10,1,-1000,-100,-10,-1};

@@ -1,5 +1,6 @@
 package ic2.port.mining;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import dev.architectury.registry.menu.MenuRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import ic2.port.energy.StorageSlots;
@@ -30,7 +31,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
@@ -38,6 +38,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -53,7 +54,8 @@ public final class MiningContent {
 
     private static Identifier id(String name) { return Identifier.fromNamespaceAndPath("ic2", name); }
     private static BlockBehaviour.Properties props(String name) {
-        return BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, id(name)))
+        return BlockBehaviour.Properties.of().mapColor(MapColor.METAL)
+            .setId(ResourceKey.create(Registries.BLOCK, id(name)))
                 .strength(name.equals("mining_pipe") ? 6 : 2,name.equals("mining_pipe") ? 6 : 10).pushReaction(PushReaction.IMMOVEABLE);
     }
     private static Item.Properties item(String name) {
@@ -101,7 +103,7 @@ public final class MiningContent {
         }
     }
 
-    static final class MiningBlock extends BaseEntityBlock {
+    static final class MiningBlock extends IndustrialMachineBlock {
         final Mining.Machine kind;
         MiningBlock(Mining.Machine kind, Properties properties) {
             super(properties);
@@ -113,8 +115,8 @@ public final class MiningContent {
             builder.add(FACING, LIT);
         }
         @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
-            return kind == Mining.Machine.PUMP ? defaultBlockState() :
-                    defaultBlockState().setValue(FACING, context.getHorizontalDirection().getOpposite());
+            var look = kind == Mining.Machine.PUMP ? context.getNearestLookingDirection() : context.getHorizontalDirection();
+            return defaultBlockState().setValue(FACING, look.getOpposite());
         }
         @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
             return type.get().create(pos, state);
@@ -132,16 +134,20 @@ public final class MiningContent {
         @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
             var drops = super.getDrops(state, context);
             if (kind == Mining.Machine.ADVANCED_MINER
-                    && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof MiningEntity machine)
-                StorageSlots.retain(drops, this, machine.energy());
+                    && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof MiningEntity machine && machine.canRetainEnergy())
+                StorageSlots.retain(drops, this, machine.energy(), machine.energyFraction);
             return drops;
         }
         @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
             super.setPlacedBy(level, pos, state, placer, stack);
             if (kind == Mining.Machine.ADVANCED_MINER && level instanceof ServerLevel
                     && level.getBlockEntity(pos) instanceof MiningEntity machine && machine.energy() == 0) {
-                int amount = StorageSlots.retained(stack, kind.capacity);
-                if (amount > 0 && machine.demandedEu() >= amount) machine.insertEu(amount);
+                double amount = StorageSlots.retainedExact(stack, kind.capacity);
+                if (amount > 0 && machine.energyFraction == 0 && machine.demandedEu() >= amount) {
+                    machine.energyFraction = amount - (int)amount;
+                    machine.insertEu((int)amount);
+                    machine.setChanged();
+                }
             }
         }
         @Override protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {

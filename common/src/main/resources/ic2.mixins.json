@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "ic2.port.equipment.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["LivingArmorMixin", "DrillSpeedMixin", "CraftingToolRepairMixin", "RecipeMapFactory", "RecipeMapMixin", "CircuitTagMixin", "AnvilRepairMixin", "GrindstoneRepairMixin", "ChainsawLootMixin", "BoatFluidMixin", "ElectricHullMixin", "ChargeDispenserMixin", "ServerRecipePackMixin", "DedicatedImportMixin"],
-  "client": ["CreativeIconMixin", "EquipmentArmorLayerMixin", "EquipmentHudMixin", "EquipmentSwapMixin", "WirePredictionMixin", "ClientPackRepositoryMixin", "QuickPlayImportMixin"],
+  "mixins": ["FallDustMixin", "RubberPistonMixin", "TileFireMixin", "LivingArmorMixin", "DrillSpeedMixin", "CraftingToolRepairMixin", "RecipeMapFactory", "RecipeMapMixin", "CircuitTagMixin", "AnvilRepairMixin", "GrindstoneRepairMixin", "ChainsawLootMixin", "BoatFluidMixin", "ElectricHullMixin", "ChargeDispenserMixin", "ServerRecipePackMixin", "DedicatedImportMixin"],
+  "client": ["AxialUvMixin", "ChargeRenderTypeFactory", "ChargeModelAccess", "InventoryModelMixin", "InventoryAtlasMixin", "FlatIconMixin", "FlatIconReloadMixin", "FlatLayerAccess", "FlatModelAccess", "FlatSpriteAccess", "FlatStateAccess", "ClientSoundMixin", "TeleporterDustMixin", "TeleporterSpriteMixin", "TeleporterFadeMixin", "SmokeSpriteMixin", "SmokeFadeMixin", "SoundOptionsMixin", "CreativeIconMixin", "EquipmentArmorLayerMixin", "EquipmentHudMixin", "EquipmentSwapMixin", "WirePredictionMixin", "BlockDebrisMixin", "SprintDebrisMixin", "LandingDebrisMixin", "ClientPackRepositoryMixin", "QuickPlayImportMixin"],
   "injectors": {"defaultRequire": 1}
 }

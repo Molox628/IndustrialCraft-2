@@ -11,6 +11,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 import java.util.zip.ZipFile;
 import net.minecraft.client.Minecraft;
@@ -207,7 +208,20 @@ final class AssetSetupProbe {
             resource(mc, zip, OGG, OGG_HASH);
             playButton(mc.gui.screen(), true);
             inspectLocalServer(mc, zip);
-            check(zip.size() == 2050, "unexpected number of local pack entries");
+            check(zip.size() == 2053, "unexpected number of local pack entries");
+            for (String part : List.of("item/copper_ingot", "block/copper_ore", "block/copper_block")) {
+                var name = "textures/" + part + ".png";
+                var texture = mc.getResourceManager().getResourceOrThrow(Identifier.withDefaultNamespace(name));
+                try (var actual = texture.open(); var imported = zip.getInputStream(zip.getEntry("assets/minecraft/" + name))) {
+                    check(Arrays.equals(actual.readAllBytes(), imported.readAllBytes()), "wrong sprite for " + part);
+                }
+            }
+            for (String part : List.of("textures/block/rubber_leaves.png", "models/block/rubber_leaves.json")) {
+                var id = Identifier.fromNamespaceAndPath("ic2", part);
+                check(mc.getResourceManager().getResourceOrThrow(id).sourcePackId().equals("ic2/foliage"),
+                        "unexpected rubber leaf resource " + part);
+            }
+            System.out.println("IC2_VISUAL_PACK_PASS copper and rubber leaves");
             var label = Component.translatable("block.ic2.macerator").getString();
             check("7d7a0f50d04f8109f55d8f31cd0062cf133d05b438ed1f761a90001db3f3b967".equals(
                     sha(label.getBytes(java.nio.charset.StandardCharsets.UTF_8))), "Russian title mismatch");

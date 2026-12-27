@@ -1,4 +1,7 @@
 """Dedicated-server coverage for the Experimental UU machines and pending scan rules."""
+import csv
+from pathlib import Path
+
 from equipment_test import require
 
 
@@ -88,6 +91,9 @@ def verify(game):
     retained_progress(game)
     paid_save(game)
     accelerated_copies(game)
+    measured_copies(game)
+    power_boundary(game)
+    detached_pattern(game)
     print("PASS UU amplification, pending scans, independent patterns, disk isolation, fluid upgrades and replication", flush=True)
 
 
@@ -117,17 +123,17 @@ def accelerated_copies(game):
     game.advance(841)
     # The tank runs dry before the final two paid ticks. NBT merge must retain progress.
     require(game, "IC2_UU_CREDIT_SHORT", "data get block 4 132 3",
-            'execute if block 4 132 3 ic2:replicator{tank:0,eu:712859,mode:1} '
+            'execute if block 4 132 3 ic2:replicator{tank:0,eu:712691,euExact:712691.2000000391d,mode:1} '
             'unless items block 4 132 3 container.1 * run say IC2_UU_CREDIT_SHORT')
     game.batch('data merge block 4 132 3 {tank:121}')
     game.advance(2)
     require(game, "IC2_UU_CREDIT_FIRST", "data get block 4 132 3",
-            'execute if block 4 132 3 ic2:replicator{tank:120,eu:711221,mode:0,extraUuStored:9.999999999990303E-4d} '
+            'execute if block 4 132 3 ic2:replicator{tank:120,eu:711052,euExact:711052.8000000392d,mode:0,extraUuStored:9.999999999990303E-4d} '
             'if items block 4 132 3 container.1 ic2:iridium_ore[count=1] run say IC2_UU_CREDIT_FIRST')
     game.batch('data merge block 4 132 3 {mode:1}')
     game.advance(841)
     require(game, "IC2_UU_CREDIT_SECOND", "data get block 4 132 3",
-            'execute if block 4 132 3 ic2:replicator{tank:0,eu:22442,mode:0,extraUuStored:9.999999999980606E-4d} '
+            'execute if block 4 132 3 ic2:replicator{tank:0,eu:22105,euExact:22105.600000044484d,mode:0,extraUuStored:9.999999999980606E-4d} '
             'if items block 4 132 3 container.1 ic2:iridium_ore[count=2] run say IC2_UU_CREDIT_SECOND')
     game.batch("fill 3 132 3 4 132 3 minecraft:air", "kill @e[type=item,x=2,y=131,z=2,dx=3,dy=3,dz=3]")
     print("PASS UU overclocked copies, stalled progress and fractional credit after NBT reload", flush=True)
@@ -160,3 +166,75 @@ def paid_save(game, create=True):
             'if items block 4 132 3 container.1 ic2:iridium_ore[count=1] run say IC2_UU_PAID_RELEASE')
     game.batch("fill 3 132 3 4 132 9 minecraft:air", "kill @e[type=item,x=2,y=131,z=2,dx=3,dy=3,dz=9]")
     print("PASS UU paid 26.4.11 save, short payment, blocked output and no repeat", flush=True)
+
+
+def measured_copies(game):
+    """Compare every paid run against the original server, including fractional credit."""
+    with (Path(__file__).parent / "legacy/replicator.tsv").open() as source:
+        rows = list(csv.DictReader(source, delimiter="\t"))
+    assert [(int(r["overclockers"]), int(r["copy"])) for r in rows] == [
+        (n, copy) for n in (0, 1, 2, 4) for copy in (1, 2)]
+    game.batch('setblock 3 132 3 ic2:pattern_storage{patterns:["ic2:iridium_ore"]}')
+    for row in rows:
+        speed, copy = int(row["overclockers"]), int(row["copy"])
+        before, after = int(float(row["euBefore"])), float(row["euAfter"])
+        if copy == 1:
+            tank = 1000
+            game.batch('setblock 4 132 3 air',
+                       'setblock 4 132 3 ic2:replicator{tank:1000,current:"ic2:iridium_ore"}')
+            if speed:
+                game.batch(f'item replace block 4 132 3 container.5 with ic2:overclocker_upgrade {speed}')
+        game.batch('item replace block 4 132 3 container.1 with air',
+                   f'data merge block 4 132 3 {{eu:{before},mode:1}}')
+        game.advance(int(row["ticks"]) - 1)
+        marker = f'IC2_UU_{speed}_{copy}'
+        require(game, marker + '_BUSY', 'data get block 4 132 3',
+                'execute if block 4 132 3 ic2:replicator{mode:1} '
+                f'unless items block 4 132 3 container.1 * run say {marker}_BUSY')
+        game.advance(1)
+        tank -= int(row["mB"])
+        exact = '' if after.is_integer() else f',euExact:{after}d'
+        require(game, marker, 'data get block 4 132 3',
+                f'execute if block 4 132 3 ic2:replicator{{mode:0,tank:{tank},eu:{int(after)}{exact},'
+                f'extraUuStored:{row["extraUuStored"]}d}} '
+                f'if items block 4 132 3 container.1 ic2:iridium_ore[count=1] run say {marker}')
+    game.batch("fill 3 132 3 4 132 3 air", "kill @e[type=item,x=2,y=131,z=2,dx=3,dy=3,dz=3]")
+    print("PASS eight measured iridium copies, exact ticks, energy, tank and prepaid UU", flush=True)
+
+
+def power_boundary(game):
+    game.batch('setblock 3 132 3 ic2:pattern_storage{patterns:["ic2:iridium_ore"]}',
+               'setblock 4 132 3 ic2:replicator{tank:120,eu:819,mode:1,current:"ic2:iridium_ore"}',
+               'item replace block 4 132 3 container.5 with ic2:overclocker_upgrade')
+    for energy in (819, 820):
+        if energy == 820:
+            game.batch('data merge block 4 132 3 {eu:820}', 'item replace block 4 132 3 container.1 with stone 64')
+        game.advance(1)
+        require(game, 'IC2_UU_POWER_WAIT', 'data get block 4 132 3',
+                f'execute if block 4 132 3 ic2:replicator{{tank:120,eu:{energy},mode:1,processed:0.0d}} '
+                'run say IC2_UU_POWER_WAIT')
+    game.batch('item replace block 4 132 3 container.1 with air')
+    game.advance(1)
+    require(game, 'IC2_UU_POWER_OK', 'data get block 4 132 3',
+            'execute if block 4 132 3 ic2:replicator{tank:119,eu:0,euExact:0.7999999999999545d,mode:1} '
+            'run say IC2_UU_POWER_OK')
+    game.batch("fill 3 132 3 4 132 3 air", "kill @e[type=item,x=2,y=131,z=2,dx=3,dy=3,dz=3]")
+    print("PASS fractional EU threshold and occupied output", flush=True)
+
+
+def detached_pattern(game):
+    """Keep the original single job. Never switch outputs at a continuous job boundary."""
+    for mode in (1, 2):
+        game.batch('setblock 3 132 3 ic2:pattern_storage{patterns:["ic2:iridium_ore"]}',
+                   'setblock 4 132 3 ic2:replicator{tank:120,eu:615424,current:"ic2:iridium_ore",'
+                   f'mode:{mode}}}')
+        game.advance(1199)
+        game.batch('setblock 3 132 3 air')
+        if mode == 2:
+            game.batch('setblock 3 132 3 ic2:pattern_storage{patterns:["minecraft:diamond"]}')
+        game.advance(3)
+        require(game, 'IC2_UU_DETACHED', 'data get block 4 132 3',
+                'execute if block 4 132 3 ic2:replicator{mode:0,eu:1024,tank:0} '
+                'if items block 4 132 3 container.1 ic2:iridium_ore[count=1] run say IC2_UU_DETACHED')
+        game.batch("fill 3 132 3 4 132 3 air", "kill @e[type=item,x=2,y=131,z=2,dx=3,dy=3,dz=3]")
+    print("PASS single job after storage removal and paid continuous output after replacement", flush=True)

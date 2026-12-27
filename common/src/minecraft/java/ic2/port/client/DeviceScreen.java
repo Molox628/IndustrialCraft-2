@@ -4,9 +4,11 @@ import ic2.port.devices.DeviceMenu;
 import ic2.port.devices.Electrolysis;
 import ic2.port.devices.LiquidExchange;
 import ic2.port.devices.LoaderGrid;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.components.Button;
 import ic2.port.devices.MagneticPole;
+import ic2.port.logic.GaugeUnits;
 import ic2.port.logic.MachineCanner;
 import java.util.ArrayList;
 import java.util.List;
@@ -61,10 +63,20 @@ public final class DeviceScreen extends IndustrialScreen<DeviceMenu> {
     }
 
     private void control(int x,int y,int w,int h,String caption,int event) {
-        addRenderableWidget(Button.builder(Component.literal(caption),button -> {
+        addRenderableWidget(new ControlButton(leftPos+x,topPos+y,w,h,Component.literal(caption),button -> {
             if (minecraft.gameMode!=null && minecraft.player!=null && !minecraft.player.isSpectator())
                 minecraft.gameMode.handleInventoryButtonClick(menu.containerId,event);
-        }).bounds(leftPos+x,topPos+y,w,h).build());
+        }));
+    }
+
+    private final class ControlButton extends Button.Plain {
+        ControlButton(int x,int y,int w,int h,Component caption,OnPress action) {
+            super(x,y,w,h,caption,action,DEFAULT_NARRATION);
+        }
+
+        @Override protected boolean isValidClickButton(MouseButtonInfo button) {
+            return super.isValidClickButton(button) || menu.layout.name().equals(ENERGY) && button.isRightMouse();
+        }
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent event,boolean doubleClick) {
@@ -150,24 +162,31 @@ public final class DeviceScreen extends IndustrialScreen<DeviceMenu> {
         if (over(g,x,y,w,h)) g.setTooltipForNextFrame(value,g.mouseX(),g.mouseY());
     }
 
-    private int scaled(Field value,Field max,int length) {
-        return Math.clamp(Math.round((double)length*menu.value(value)/Math.max(1,menu.value(max))),0,length);
+    // GuiElement.contains includes the final coordinate and has no slot hit padding.
+    private boolean contains(GuiGraphicsExtractor g,int x,int y,int width,int height) {
+        int dx=g.mouseX()-leftPos-x, dy=g.mouseY()-topPos-y;
+        return dx>=0 && dx<=width && dy>=0 && dy<=height;
     }
+
     private void bolt(GuiGraphicsExtractor g,int x,int y) {
-        int h=scaled(EU,CAPACITY,13);
+        int eu=menu.value(EU), capacity=menu.value(CAPACITY);
         region(g,COMMON,x-4,y-1,96,64,16,16);
-        region(g,COMMON,x,y+13-h,116,78-h,7,h);
-        tip(g,x-4,y-1,16,16,Component.literal(menu.value(EU)+" / "+menu.value(CAPACITY)+" EU"));
+        GaugeRenderer.vertical(g,COMMON,leftPos+x,topPos+y,116,65,7,13,
+                (double)eu/capacity,GaugeRenderer.Direction.UP);
+        if (contains(g,x,y,7,13))
+            g.setTooltipForNextFrame(Component.literal(GaugeUnits.energy(eu,capacity)),g.mouseX(),g.mouseY());
     }
-    private void fluid(GuiGraphicsExtractor g,int x,int y,String fluid,int amount,int capacity,String side) {
+
+    private void fluid(GuiGraphicsExtractor g,int x,int y,String fluid,int amount,String side) {
         region(g,COMMON,x,y,8,160,18,18);
         if (!fluid.isEmpty() && amount>0) MachineTank.drawFluid(g,leftPos+x+1,topPos+y+1,16,16,fluid);
-        if (!over(g,x,y,18,18) || amount==0 && capacity==0) return;
-        var lines=new ArrayList<Component>();
-        lines.add(amount>0 ? MachineTank.name(fluid) : label("empty"));
-        lines.add(capacity>0 ? label("capacity",amount,capacity) : label("amount",amount));
-        if (!side.isEmpty()) lines.add(label("electrolyzer_output",label(side)));
-        g.setComponentTooltipForNextFrame(font,lines,g.mouseX(),g.mouseY());
+        if (!contains(g,x,y,18,18)) return;
+        // The two regular slots hold water or creosote. Electrolyzer outputs show their side instead.
+        g.setComponentTooltipForNextFrame(font,List.of(
+                amount>0 ? MachineTank.name(fluid) : Component.literal("No Fluid"),
+                Component.literal("Amount: "+amount+" ").append(Component.translatable("gui.ic2.millibucket")),
+                side.isEmpty() ? Component.literal(amount>0 ? "Type: Liquid" : "Type: Not Available")
+                        : Component.literal("Output Tank: "+side)),g.mouseX(),g.mouseY());
     }
     private void tank(GuiGraphicsExtractor g,int x,Field volume,Field fluidId) {
         int amount=menu.value(volume);
@@ -196,16 +215,16 @@ public final class DeviceScreen extends IndustrialScreen<DeviceMenu> {
             region(g,COMMON,cell.x()-1,cell.y()-1,103,7,18,18);
             tip(g,cell.x(),cell.y(),16,16,label("legacy"));
         }
-        fluid(g,78,16,Electrolysis.INPUT,menu.value(INPUT),8000,"");
+        fluid(g,78,16,Electrolysis.INPUT,menu.value(INPUT),"");
         boolean recipe=menu.value(INPUT_FLUID)>0;
         for (int i=0; i<5; i++) {
             int x=36+21*i;
-            if (recipe && i==1) fluid(g,x,61,Electrolysis.DOWN,Electrolysis.HYDROGEN,0,"down");
-            else if (recipe && i==3) fluid(g,x,61,Electrolysis.UP,Electrolysis.OXYGEN,0,"up");
-            else fluid(g,x,61,"",0,0,"");
+            if (recipe && i==1) fluid(g,x,61,Electrolysis.DOWN,Electrolysis.HYDROGEN,"Down");
+            else if (recipe && i==3) fluid(g,x,61,Electrolysis.UP,Electrolysis.OXYGEN,"Up");
+            else region(g,COMMON,x,61,8,160,18,18);
         }
-        if (recipe) region(g,COMMON,60,36,1,232,54,scaled(PROGRESS,DURATION,23));
-        tip(g,39,36,96,23,label("electrolyzer_recipe"));
+        if (recipe) GaugeRenderer.vertical(g,COMMON,leftPos+60,topPos+36,1,232,54,23,
+                (double)menu.value(PROGRESS)/menu.value(DURATION),GaugeRenderer.Direction.DOWN);
     }
 
     private void dynamic(GuiGraphicsExtractor g) {
@@ -241,13 +260,13 @@ public final class DeviceScreen extends IndustrialScreen<DeviceMenu> {
         for (var widget : guide.widgets()) {
             int x=widget.x(), y=widget.y();
             if (widget.type().equals("gauge") && widget.style().equals("fuel")) {
-                int h=scaled(PROGRESS,DURATION,13);
                 region(g,COMMON,x,y,96,80,16,16);
-                region(g,COMMON,x,y+13-h,112,93-h,13,h);
-                tip(g,x,y,16,16,Component.literal(menu.value(PROGRESS)+" / "+menu.value(DURATION)+" t"));
+                // TileEntityCokeKiln stores the ratio as a float before passing it to Gauge.
+                GaugeRenderer.vertical(g,COMMON,leftPos+x,topPos+y,112,80,13,13,
+                        (float)menu.value(PROGRESS)/menu.value(DURATION),GaugeRenderer.Direction.UP);
             }
             if (widget.type().equals("fluidslot"))
-                fluid(g,x,y,MachineCanner.fluidName(menu.value(INPUT_FLUID)),menu.value(INPUT),64000,"");
+                fluid(g,x,y,MachineCanner.fluidName(menu.value(INPUT_FLUID)),menu.value(INPUT),"");
         }
     }
 

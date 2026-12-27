@@ -19,19 +19,20 @@ record JetpackFlight(double velocityY, float forward, int cost) {
     }
 
     static JetpackFlight step(int charge, boolean grounded, boolean hover, boolean jump, boolean sneak,
-                              double velocityY, double y, int worldHeight) {
+                              double velocityY, double y) {
         return step(Pack.ELECTRIC, charge, Gear.JETPACK_ELECTRIC.capacity(), grounded,
-                hover, jump, sneak, velocityY, y, worldHeight);
+                hover, jump, sneak, velocityY, y);
     }
 
     static JetpackFlight step(Pack pack, int charge, int capacity, boolean grounded, boolean hover,
-                              boolean jump, boolean sneak, double velocityY, double y, int worldHeight) {
+                              boolean jump, boolean sneak, double velocityY, double y) {
         if (charge <= 0 || capacity <= 0 || !(jump || hover)) return null;
         float power = pack.thrust;
         double fraction = (double)charge / capacity;
         if (fraction <= pack.drop) power = (float)(power * (fraction / pack.drop));
         float forward = .4F * (power * (hover ? 1F : .15F) * 2F);
-        int ceiling = (int)(worldHeight / pack.divisor);
+        // The original uses World.getHeight() (256), independent of the modern build limit.
+        int ceiling = (int)(256 / pack.divisor);
         if (y > ceiling - 25) power *= Math.max(0, ceiling - y) / 25;
         double lift = Math.min(velocityY + power * .2F, .6F);
         if (hover) {

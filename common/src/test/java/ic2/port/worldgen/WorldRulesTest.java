@@ -1,6 +1,7 @@
 package ic2.port.worldgen;
 
 import ic2.port.config.ExperimentalConfig;
+import ic2.port.logic.RubberTree;
 import ic2.port.worldgen.WorldRules.Distribution;
 import ic2.port.worldgen.WorldRules.Grove;
 import ic2.port.worldgen.WorldRules.Ore;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -57,6 +59,88 @@ class WorldRulesTest {
         for (var ore:Ore.values()) assertFalse(ore.settings().active());
     }
 
+    @Test void uppermostBlockIsAValidSingleAnchorButOutOfWorldBandsStayEmpty() {
+        for (int top : new int[]{255, 319, 2031}) for (var profile : Distribution.values()) {
+            var last = new WorldRules.Deposit(WorldRules.Stream.TIN, true, 25, 6, top, top + 1,
+                    profile, true, 1f);
+            var band = last.band(63, top);
+            assertEquals(new WorldRules.Band(top, top + 1, 25f, profile), band);
+            assertEquals(top, band.height(new Random(42)));
+            for (int start : new int[]{top, top + 5}) {
+                var outside = new WorldRules.Deposit(WorldRules.Stream.TIN, true, 25, 6, start, start + 5,
+                        profile, true, 1f);
+                var empty = outside.band(63, top);
+                assertEquals(top, empty.min());
+                assertEquals(top, empty.max());
+                assertEquals(0, empty.attempts(new Random(42)));
+                assertThrows(IllegalStateException.class, () -> empty.height(new Random(42)));
+                assertFalse(OreVeins.populate(List.of(outside), 42, 0, 0, 63, top,
+                        (i,x,y,z) -> fail("No replacements for an empty height interval")));
+            }
+        }
+    }
+
+    @Test void normalizeBeforeClampingAndKeepTheLegacyOrderForReversedBounds() throws IOException {
+        config("[worldgen / tin]\nminHeight=638\nmaxHeight=640\n");
+        assertEquals(new WorldRules.Band(319, 320, 12.5f, Distribution.UNIFORM), Ore.TIN.settings().band(31,319));
+        config("[worldgen / tin]\nminHeight=640\nmaxHeight=642\n");
+        assertEquals(0, Ore.TIN.settings().band(31,319).attempts(new Random(0)));
+        config("[worldgen]\nnormalizeHeight=false\n[worldgen / tin]\nminHeight=60\nmaxHeight=30\n");
+        assertEquals(new WorldRules.Band(60, 61, 25f, Distribution.UNIFORM), Ore.TIN.settings().band(31,319));
+        config("[worldgen / tin]\nminHeight=-10\nmaxHeight=-2\n");
+        assertEquals(new WorldRules.Band(0, 1, 25f, Distribution.UNIFORM), Ore.TIN.settings().band(63,319));
+    }
+
+    @Test void scaledBoundsCannotWrapAroundToTheBottomOfTheWorld() {
+        var large = new WorldRules.Deposit(WorldRules.Stream.TIN, true, 25, 6, 4095, 4096,
+                Distribution.RAMP, true, 1f);
+        assertEquals(0, large.band(Integer.MAX_VALUE, 319).attempts(new Random(0)));
+        assertEquals(0, large.band(Integer.MAX_VALUE, Integer.MAX_VALUE).attempts(new Random(0)));
+        assertEquals(0, large.band(63, -1).attempts(new Random(0)));
+        var wide = new WorldRules.Deposit(WorldRules.Stream.TIN, true, 25, 6, 0, 4096,
+                Distribution.RAMP, true, 1f);
+        assertEquals(0, wide.band(Integer.MAX_VALUE, Integer.MAX_VALUE).attempts(new Random(0)));
+        assertEquals(0, wide.band(-63, 319).attempts(new Random(0)));
+        assertEquals(256, wide.band(Integer.MAX_VALUE, 319).attempts(new Random(0)));
+    }
+
+    @Test void densityScalesTheConfiguredOreCountBeforeLimitingActualWork() throws IOException {
+        config("[worldgen]\noreDensityFactor=.25\n[worldgen / tin]\ncount=400\n");
+        var band=Ore.TIN.settings().band(63,319);
+        assertEquals(100f,band.mean());
+        assertEquals(108,band.attempts(new Random(0)));
+        config("[worldgen]\noreDensityFactor=10.4\n");
+        // The unbounded mean is 260, but this draw fits under the 256-attempt limit.
+        assertEquals(239,Ore.TIN.settings().band(63,319).attempts(new Random(23)));
+        config("[worldgen]\noreDensityFactor=260\n[worldgen / tin]\ncount=1\n");
+        assertEquals(239,Ore.TIN.settings().band(63,319).attempts(new Random(23)));
+        config("[worldgen]\noreDensityFactor=300\n[worldgen / tin]\ncount=1\n");
+        assertEquals(64,Ore.TIN.settings().band(15,319).attempts(new Random(23)));
+        config("[worldgen]\noreDensityFactor=1E100\n[worldgen / tin]\ncount=2147483647\n");
+        assertEquals(256,Ore.TIN.settings().band(63,319).attempts(new Random(23)));
+        config("[worldgen]\noreDensityFactor=256\n[worldgen / tin]\ncount=2147483647\nsize=999\n");
+        assertEquals(256,Ore.TIN.settings().band(63,319).attempts(new Random(23)));
+        assertEquals(40,Ore.TIN.settings().size());
+    }
+
+    @Test void failedPlantingsSpendTheOriginalBudgetWithBoundedWork() throws IOException {
+        config("[worldgen]\ntreeDensityFactor=32\n");
+        var trees=Grove.settings();
+        int[] calls={0};
+        // Seed zero gives weight 48, hence 768 points and 192 failures.
+        assertFalse(trees.populate(0,0,0,15,0,(x,z,r)->{ calls[0]++; return false; }));
+        assertEquals(192,calls[0]);
+        calls[0]=0;
+        assertTrue(trees.populate(0,0,0,15,0,(x,z,r)->{ calls[0]++; return true; }));
+        assertEquals(256,calls[0]);
+        config("[worldgen]\ntreeDensityFactor=300\n");
+        assertEquals(150,Grove.settings().attempts(WorldRules.Stream.RUBBER.random(14,0,0),0,1));
+        config("[worldgen]\ntreeDensityFactor=1E100\n");
+        calls[0]=0;
+        assertFalse(Grove.settings().populate(0,0,0,15,0,(x,z,r)->{ calls[0]++; return false; }));
+        assertEquals(256,calls[0]);
+    }
+
     @Test void allProfilesStayInHalfOpenBoundsAndRetainTheirBias() {
         for (var profile:Distribution.values()) {
             var random=new Random(174);
@@ -100,6 +184,40 @@ class WorldRulesTest {
             compareToForge(seed,false);
             compareToForge(seed,true);
         }
+    }
+
+    @Test void isolatedGrovesMatchMeasuredTrunksAndWetFacesAcrossChunkBorders() {
+        // Forge 1.12.2, IC2 2.8.222. Flat 63 stone + grass. The selected groves have no
+        // neighboring groves. '.' is a plain log, N/E/S/W are wet holes, from bottom to top.
+        compareGrove(42,2,0,true, Set.of(
+                "40,21 .W.S", "41,17 ..S.", "43,13 ....W", "44,17 S...", "46,21 .....N",
+                "49,17 ...W....", "50,14 ....N..", "51,8 E......", "53,19 N.S.."));
+        compareGrove(42,-6,4,true, Set.of(
+                "-87,72 ....", "-87,76 .E....", "-87,82 ....S..", "-82,80 E...", "-81,75 ..E.",
+                "-78,81 ........", "-77,72 .E....", "-73,77 ..W....", "-73,83 S......"));
+        compareGrove(174,-5,-2,true, Set.of(
+                "-67,-15 ....", "-65,-20 .....", "-62,-17 S......", "-59,-20 ...E",
+                "-58,-14 ...EE.", "-57,-20 .SN.."));
+        compareGrove(42,-4,0,false, Set.of(
+                "-54,12 ........", "-52,15 NNE..", "-51,8 ....E..W", "-41,16 .S..E.."));
+    }
+
+    private static void compareGrove(long seed, int sourceX, int sourceZ, boolean swamp, Set<String> expected) {
+        record Column(int x,int z) {}
+        var occupied=new HashSet<Column>();
+        var actual=new HashSet<String>();
+        var grove=new Grove(true,1,Set.of());
+        assertTrue(grove.populate(seed,sourceX,sourceZ,swamp ? 15 : 0,swamp ? 0 : 15,(x,z,random) -> {
+            // Both a trunk and a canopy hide the grass from the next candidate.
+            if (!occupied.add(new Column(x,z))) return false;
+            var tree=RubberTree.grow(8,random::nextInt);
+            var trunk=new StringBuilder();
+            for (int face:tree.sides()) trunk.append(".SWNE".charAt(face));
+            actual.add(x+","+z+" "+trunk);
+            for (var leaf:tree.leaves()) occupied.add(new Column(x+leaf.x(),z+leaf.z()));
+            return true;
+        }));
+        assertEquals(expected,actual);
     }
 
     private static void compareToForge(int seed, boolean partitioned) throws IOException {

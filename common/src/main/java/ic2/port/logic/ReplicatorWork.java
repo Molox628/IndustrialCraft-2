@@ -56,6 +56,21 @@ public final class ReplicatorWork {
 
     public record Step(int drain, boolean finished) {}
 
+    public record PaidStep(int drain, boolean finished, double energyLeft) {}
+
+    /** The energy component in Experimental retains the double after each subtraction. */
+    public PaidStep run(double uuValue, int speed, int tank, double energy) {
+        double demand = 512 * Math.pow(1.6, speed);
+        if (speed < 0 || !Double.isFinite(energy) || energy < demand) return null;
+        var step = advance(uuValue, speed, tank);
+        return step == null ? null : new PaidStep(step.drain(), step.finished(), energy - demand);
+    }
+
+    /** Keep the integer EU field authoritative for older saves and command edits. */
+    public static double fraction(int eu, double exact, int capacity) {
+        return exact >= eu && exact < eu + 1.0 && exact <= capacity ? exact - eu : 0;
+    }
+
     /** Null means no work was paid for. The caller has already checked power and output space. */
     public Step advance(double uuValue, int speed, int tank) {
         double target = uuValue * 1.0e-5;

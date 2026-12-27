@@ -51,6 +51,31 @@ final class CropCycleTest {
         return plot;
     }
 
+    @Test void eachLoadedPlotDrawsOnePhaseAndAdvancesOnlyOnItsOwnTicks() {
+        var original = new Plot();
+        original.restore(new Plot.State(new Seed(WHEAT, 1, 2, 3, 4), 2, 15, 20, 10, 0, false));
+        original.growthDue(new Random(28222));
+        var saved = original.state();
+        for (int initial = 0; initial < 256; initial++) {
+            int phase = initial;
+            var random = new Random() {
+                private boolean drawn;
+                @Override public int nextInt(int bound) {
+                    assertEquals(256, bound);
+                    assertFalse(drawn, "phase rolled twice");
+                    drawn = true;
+                    return phase;
+                }
+            };
+            var loaded = new Plot();
+            loaded.restore(saved);
+            for (int tick = 1; tick <= 512; tick++) {
+                assertEquals(tick == 256 - phase || tick == 512 - phase, loaded.growthDue(random));
+            }
+            assertEquals(saved, loaded.state());
+        }
+    }
+
     @Test void everyCardCanBeObtainedStartingWithVanillaPlantsAlone() {
         var plants = new EnumMap<Crop, Plot>(Crop.class);
         var random = new Random(28222);

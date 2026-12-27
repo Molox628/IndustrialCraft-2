@@ -37,6 +37,7 @@ final class RotorRenderer<T extends BlockEntity> implements BlockEntityRenderer<
         float angle;
     }
 
+    private static final Map<BlockEntity, RotorMotion.VisualClock> CLOCKS = new java.util.WeakHashMap<>();
     private final Map<Integer, Model.Simple> models = new HashMap<>();
     private final Map<Rotor, Identifier> textures = new EnumMap<>(Rotor.class);
 
@@ -77,10 +78,14 @@ final class RotorRenderer<T extends BlockEntity> implements BlockEntityRenderer<
                 : box instanceof GeneratorEntity generator ? generator.rotorMotion() : RotorMotion.EMPTY;
         var level = box.getLevel();
         state.rotor = level == null ? null : motion.rotor();
+        // The original skips empty slots without restarting the same machine's clock.
         if (state.rotor == null) return;
         state.diameter = motion.diameter();
         state.facing = box.getBlockState().getValue(mill ? FACING : HORIZONTAL_FACING);
-        state.angle = motion.angleAt(level.getGameTime(), partial);
+        state.angle = CLOCKS.computeIfAbsent(box, tile -> new RotorMotion.VisualClock(
+                        tile instanceof RotorEntity && tile.getBlockState().is(RotorContent.water.get()), System.currentTimeMillis()))
+                .draw(motion, level.getGameTime(), partial, net.minecraft.util.Util.getMillis(),
+                        box instanceof RotorEntity kinetic ? kinetic.rotorRate() : 0);
         state.lightCoords = LightCoordsUtil.getLightCoords(level, state.blockPos.relative(state.facing));
     }
 

@@ -1,0 +1,20 @@
+{
+  "values": {
+    "ic2:rubber_wood": {
+      "burn_odds": 20,
+      "ignite_odds": 4
+    },
+    "ic2:rubber_leaves": {
+      "burn_odds": 20,
+      "ignite_odds": 30
+    },
+    "ic2:wood_scaffold": {
+      "burn_odds": 20,
+      "ignite_odds": 8
+    },
+    "ic2:reinforced_wood_scaffold": {
+      "burn_odds": 20,
+      "ignite_odds": 8
+    }
+  }
+}

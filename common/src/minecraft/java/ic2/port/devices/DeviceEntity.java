@@ -1,5 +1,7 @@
 package ic2.port.devices;
 
+import ic2.port.energy.StoredEnergy;
+import ic2.port.energy.EnergyGrid;
 import ic2.api.energy.*;
 import ic2.api.transport.FluidPort;
 import ic2.port.transport.NativeTank;
@@ -12,7 +14,9 @@ import ic2.port.energy.EnergizedItem;
 import ic2.port.energy.StorageLayout;
 import ic2.port.energy.StorageMenu;
 import ic2.port.energy.StorageSlots;
+import ic2.port.energy.FractionalStorage;
 import ic2.port.transport.Reservoir;
+import java.lang.ref.WeakReference;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -36,7 +40,7 @@ import static net.minecraft.world.level.block.state.properties.BlockStatePropert
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING_HOPPER;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
-public final class DeviceEntity extends IndustrialInventory implements EnergyNode,TeleporterStorage,FluidPort, NativeTank.Owner,DeviceMenu.Source, EnergyLoss.Owner {
+public final class DeviceEntity extends IndustrialInventory implements EnergyGrid.FractionalSink,TeleporterStorage,FluidPort, NativeTank.Owner,DeviceMenu.Source, EnergyLoss.Owner, FractionalStorage {
     private final NativeTank tankPort;
     @Override public NativeTank nativeTank() { return tankPort; }
 
@@ -54,6 +58,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
     final SafeDoor door;
     private final java.util.Set<UUID> viewers;
     private int eu;
+    double padFraction;
     boolean priming;
     int progress, credit, offer=1000;
     final Commerce shop;
@@ -100,6 +105,8 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
             default -> 1;
         });
         name=id(state);
+        // Stagger newly built coils. A saved phase still takes precedence on reload.
+        if (name.equals("tesla_coil")) progress=java.util.concurrent.ThreadLocalRandom.current().nextInt(32);
         door=name.equals(DeviceLayout.CHEST) ? new SafeDoor() : null;
         viewers=door==null ? null : new java.util.HashSet<>();
         shop=name.equals(DeviceLayout.TRADE) || name.equals(DeviceLayout.ENERGY) ? new Commerce(this) : null;
@@ -135,7 +142,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
 
     /** A personal safe can be dismantled only when empty. Shops return all their physical slots. */
     public boolean wrenchCanRemove(Player player) {
-        if (door==null && shop==null || level==null || player.level()!=level || isRemoved()) return false;
+        if (level==null || player.level()!=level || isRemoved()) return false;
         if (level.isClientSide()) return true;
         if (!permits(player) || level.getBlockEntity(worldPosition)!=this) return false;
         if (door!=null && !isEmpty()) {
@@ -175,11 +182,8 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
             }
             return;
         }
-        var sound=tile.door.tick(state.getValue(LIT));
-        if (sound!=SafeDoor.Sound.NONE)
-            level.playLocalSound(pos,sound==SafeDoor.Sound.OPEN ? net.minecraft.sounds.SoundEvents.CHEST_OPEN
-                    : net.minecraft.sounds.SoundEvents.CHEST_CLOSE,net.minecraft.sounds.SoundSource.BLOCKS,
-                    .5f,.9f+level.getRandom().nextFloat()*.1f,false);
+        // The legacy client requests the latch sound with a null player. No listener receives it.
+        tile.door.tick(state.getValue(LIT));
     }
 
     /** Mirrors the privileged inventory view that IC² gives a neighboring personal block. */
@@ -280,6 +284,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
         return drained;
     }
     @Override public String fluidId(){return name.equals("coke_kiln_grate")?input.fluidId():"";}
+    @Override public double storedFraction() { return padFraction; }
     @Override public int storedEu(){return pad?eu:0;}
     @Override public void useEu(int amount){extractEu(amount);}
     @Override public int sourceTier() {
@@ -300,7 +305,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
     }
     @Override public int availableEu(){return name.equals("energy_o_mat") || pad && eu>=EnergyNode.packetSize(tier)?eu:0;}
     @Override public int demandedEu() {
-        int space=Math.max(0,energyCapacity()-eu);
+        int space=StoredEnergy.room(eu, padFraction, energyCapacity());
         return name.equals("energy_o_mat") ? Math.min(credit,space) : space;
     }
     @Override public boolean emitsTo(Side side) {
@@ -308,6 +313,14 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
     }
     @Override public boolean acceptsFrom(Side side) {
         return pad ? StorageLayout.padAccepts(Side.valueOf(getBlockState().getValue(FACING_HOPPER).name()),side) : !emitsTo(side);
+    }
+    @Override public boolean acceptsMilliEu() { return pad; }
+    @Override public void insertMilliEu(long amount) {
+        if (!acceptsMilliEu() || amount > demandedEu() * 1000L) throw new IllegalArgumentException();
+        double next = StoredEnergy.credit(eu, padFraction, capacity, amount);
+        eu = (int)next;
+        padFraction = next - eu;
+        setChanged();
     }
     @Override public void insertEu(int amount) {
         if (amount<0 || amount>demandedEu()) throw new IllegalArgumentException();
@@ -355,34 +368,42 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
             updatePadSignal();
         });
     }
-    boolean padSignal() { return StorageLayout.padSignal(padMode,getBlockState().getValue(LIT)); }
+    boolean padSignal() { return previousSignal; }
     private void updatePadSignal() {
-        boolean output=padSignal();
+        boolean output=StorageLayout.padSignal(padMode,getBlockState().getValue(LIT));
         if (previousSignal!=output) {
             previousSignal=output;
             level.updateNeighborsAt(worldPosition,getBlockState().getBlock(),null);
         }
     }
+    private WeakReference<Player> padPlayer;
+    private int padPhase = -1;
+
+    void contact(Player player) {
+        if (padPlayer == null || padPlayer.get() != player) padPlayer = new WeakReference<>(player);
+    }
+
     private void tickPad(Level level,BlockPos pos,BlockState state) {
-        int used=EnergizedItem.transfer(getItem(0),tier,eu,false);
-        eu-=used;
-        int received=StorageSlots.discharge(getItem(1),tier,capacity-eu);
-        eu+=received;
-        if (used>0 || received>0) setChanged();
-        if (((level.getGameTime()+pos.asLong())&1L)==0) {
-            // Match the plate's contact surface. A player jumping over it is not in contact.
-            int x=pos.getX(), y=pos.getY(), z=pos.getZ();
-            boolean active=false;
-            if (eu>0) for (Player player : level.getEntitiesOfClass(Player.class,new AABB(x,y+.93,z,x+1,y+1,z+1))) {
-                if (player.isSpectator() || !player.isAlive()) continue;
-                active=true;
-                int paid=StorageSlots.chargePlayer(player,tier,eu);
-                if (paid>0) extractEu(paid);
-                break;
-            }
-            if (active!=state.getValue(LIT)) level.setBlock(pos,state.setValue(LIT,active),Block.UPDATE_CLIENTS);
-        }
+        double initial = StoredEnergy.total(eu, padFraction);
+        double balance = StorageSlots.exchange(this, tier, initial, capacity);
+        // The electric block samples last tick's active state before the plate runs.
         updatePadSignal();
+        if (padPhase < 0) padPhase = level.getRandom().nextInt(2);
+        if ((padPhase ^= 1) == 1) {
+            // The last collision waits for power, but cannot follow a player across worlds or reconnects.
+            Player player = padPlayer == null ? null : padPlayer.get();
+            boolean valid = player != null && !player.isRemoved() && player.isAlive()
+                    && !player.isSpectator() && player.level() == level;
+            boolean active = balance >= 1 && valid;
+            if (active || !valid) padPlayer = null;
+            if (active) balance = StorageSlots.chargePlayer(player, tier, balance);
+            if (active != state.getValue(LIT)) level.setBlock(pos,state.setValue(LIT,active),Block.UPDATE_CLIENTS);
+        }
+        if (balance != initial) {
+            eu = (int)balance;
+            padFraction = balance - eu;
+            setChanged();
+        }
         EnergyNetwork.enqueue(level,pos,this);
     }
     static boolean protectedSuit(LivingEntity target) {
@@ -394,7 +415,8 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
     private boolean shock(ServerLevel server) {
         if (eu<=0 || !EnergyNetwork.signal(level,worldPosition)) return false;
         eu--;
-        if (++progress%32==0 && eu>=400) {
+        progress=(progress+1)%32;
+        if (progress==0 && eu>=400) {
             int damage=eu/400;
             for(var mob:level.getEntitiesOfClass(LivingEntity.class,new AABB(worldPosition).inflate(4))) {
                 if (!protectedSuit(mob) && mob.hurtServer(server,ic2.port.equipment.Hazmat.electricity(server),damage)) {
@@ -498,6 +520,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
         }
         out.putInt("ic2Credit",credit); out.putInt("ic2Offer",offer);
         out.putInt("ic2Energy",eu);
+        StorageSlots.saveFraction(out, padFraction);
         if (pad) out.putInt("ic2Mode",padMode);
         if (name.equals("coke_kiln_grate")) {
             out.putString("ic2FluidId",input.fluidId());
@@ -521,6 +544,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
             shop.infinite=in.getBooleanOr("ic2Infinite",false);
         }
         eu=Math.clamp(in.getIntOr("ic2Energy",0),0,name.equals(DeviceLayout.ENERGY) ? capacity+64*10000 : grid!=null || name.equals(DeviceLayout.MAGNETIZER) ? capacity+256*10000 : capacity);
+        padFraction = pad ? StorageSlots.readFraction(in, eu, capacity) : 0;
         kilnRecipe=name.equals(DeviceLayout.KILN) ? in.getStringOr("ic2KilnRecipe","") : "";
         waterRecipe=false;
         if (pad) padMode=in.getIntOr("ic2Mode",0)==1 ? 1 : 0;
@@ -533,6 +557,7 @@ public final class DeviceEntity extends IndustrialInventory implements EnergyNod
         }
         credit=Math.max(0,in.getIntOr("ic2Credit",0));
         offer=Math.max(100,in.getIntOr("ic2Offer",1000));
-        progress=Math.max(0,in.getIntOr("ic2Progress",0))%(name.equals("electrolyzer")?200:name.equals("coke_kiln")?1800:name.equals("nuke")?301:name.equals("itnt")?61:32);
+        int initial=name.equals("tesla_coil") ? progress : 0;
+        progress=Math.max(0,in.getIntOr("ic2Progress",initial))%(name.equals("electrolyzer")?200:name.equals("coke_kiln")?1800:name.equals("nuke")?301:name.equals("itnt")?61:32);
     }
 }

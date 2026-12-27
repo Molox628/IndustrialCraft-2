@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.PriorityQueue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -48,13 +49,19 @@ class AudioPlanTest {
         }
     }
 
-    @Test void reenteringAnActiveChunkRestartsExactlyOneOperation() {
-        assertTrue(beginOperation(-1, true, true));
-        assertFalse(beginOperation(-1, false, true));
-        assertFalse(beginOperation(-1, true, false));
-        assertFalse(beginOperation(FINISHED, true, true));
-        assertFalse(beginOperation(INTERRUPTED, true, false));
-        assertTrue(beginOperation(START, false, true));
+    @Test void observingLitMachinesDoesNotCreateAnOperationOrAnElectricFurnaceStart() {
+        for (String id : List.of("macerator", "extractor", "compressor", "recycler", "electric_furnace")) {
+            int partial = event(id, true, 12, 13, true);
+            assertEquals(-1, partial);
+            assertNotEquals(START, mergeEvent(id, -1, FINISHED));
+            assertEquals(IDLE, mergeEvent(id, -1, IDLE));
+            assertEquals(START, mergeEvent(id, -1, START));
+        }
+        assertFalse(furnaceRunning(-1, false, true));
+        assertFalse(furnaceRunning(FINISHED, false, true));
+        assertTrue(furnaceRunning(-1, true, true));
+        assertTrue(observed("iron_furnace"));
+        assertNotNull(loop("iron_furnace"));
     }
 
     @Test void activeSourcesResolveToOriginalFileNames() {
@@ -119,6 +126,79 @@ class AudioPlanTest {
         assertFalse(new Settings(false, 1, 16, 32).enabled());
     }
 
+    @Test void oneShotsTakeOneVolumeMultiplierAndKeepFractionalRange() {
+        var settings = new Settings(true, .5, 13, 32);
+        assertEquals(.5f, settings.oneShot());
+        assertEquals(13 * 1.2f, settings.radius(), 0);
+        assertEquals(.3f, settings.output(settings.gain(1)), 1e-6);
+        assertEquals(0, new Settings(false, 1, 16, 32).oneShot());
+        assertEquals(0, new Settings(true, 1, 16, 6).oneShot());
+    }
+
+    @Test void itemAndTileEventsTruncateBothHorizontalOffsetsBeforeCheckingTheRadius() {
+        assertTrue(eventInRange(20.99, -.99));
+        assertTrue(eventInRange(-12.9, 16.3));
+        assertFalse(eventInRange(20, -1));
+        assertFalse(eventInRange(-21, 0));
+        assertFalse(eventInRange(30000000, -30000000));
+    }
+
+    @Test void persistentGainsCompareAdjacentSamples() {
+        assertTrue(gainChanged(0, .3f));
+        assertFalse(gainChanged(.95f, 1f));
+        assertFalse(gainChanged(1.05f, 1f));
+        assertTrue(gainChanged(.93f, 1f));
+        assertTrue(gainChanged(1.07f, 1f));
+        assertTrue(gainChanged(.01f, 0));
+    }
+
+    @Test void mutingKeepsThePhysicalRadiusButStopsNewAudibleRequests() {
+        var audible = new Settings(true, .5, 48, 32);
+        var silent = new Settings(true, 0, 48, 32);
+        assertEquals(audible.radius(), silent.radius());
+        assertTrue(silent.radius() > 32);
+        assertFalse(silent.enabled());
+        assertEquals(0, silent.oneShot());
+        assertEquals(0, silent.gain(1));
+        assertEquals(0, silent.output(1));
+        assertTrue(gainChanged((float)audible.gain(1), 0));
+        assertTrue(gainChanged(0, (float)audible.gain(1)));
+    }
+
+    @Test void priorityTruncatesOnlyTheDifferenceAndDiscountsOnlyTheLeftSource() {
+        assertEquals(0, compareSources(.501f, false, .499f));
+        assertEquals(0, compareSources(.499f, false, .501f));
+        assertEquals(-6, compareSources(.5f, true, .5f));
+        assertEquals(0, compareSources(.5f, false, .5f));
+        assertEquals(12, compareSources(1.2f, false, 1.1f));
+    }
+
+    @Test void eighthSourceCompetesForTheLastOfSevenChannelsInHeapOrder() {
+        var queue = new PriorityQueue<Float>((a, b) -> compareSources(a, false, b));
+        queue.addAll(List.of(.05f, .1f, .15f, .2f, .25f, .3f, .499f, .501f));
+        for (int i = 0; i < 6; i++) queue.remove();
+        assertEquals(.501f, queue.remove().floatValue());
+        assertEquals(.499f, queue.remove().floatValue());
+    }
+
+    @Test void overclockedElectricFurnaceKeepsThePendingStartWhenTheBatchEndsInOneTick() {
+        assertEquals(START, mergeEvent("electric_furnace", START, FINISHED));
+        assertEquals(-1, mergeEvent("electric_furnace", -1, FINISHED));
+        assertEquals(IDLE, mergeEvent("electric_furnace", START, IDLE));
+        assertEquals(START, mergeEvent("electric_furnace", IDLE, START));
+        assertEquals(FINISHED, mergeEvent("macerator", START, FINISHED));
+    }
+
+    @Test void electricFurnaceChainsAdjacentBatchesButDoesNotRestartOnPartialProgress() {
+        assertTrue(furnaceRunning(START, false, false));
+        assertTrue(furnaceRunning(FINISHED, true, true));
+        assertTrue(furnaceRunning(START, true, true));
+        assertFalse(furnaceRunning(INTERRUPTED, true, true));
+        assertFalse(furnaceRunning(-1, false, true));
+        assertFalse(furnaceRunning(IDLE, true, true));
+        assertFalse(furnaceRunning(-1, true, false));
+    }
+
     @Test void geigerBandUsesUnscaledReactorOutputWhileHeatUsesTheRestOfTheByte() {
         assertNull(geiger(reactorData(0, 12000)));
         assertTrue(geiger(reactorData(199.99, 0)).endsWith("GeigerLowEU.ogg"));
@@ -149,12 +229,13 @@ class AudioPlanTest {
         assertTrue(FILES.containsKey(SCRAP));
     }
 
-    @Test void inductionIsSilentWhenRedstoneOnlyMaintainsHeat() {
-        assertEquals(0, inductionState(true, 1));
-        assertEquals(0, inductionState(true, 0));
-        assertEquals(0, inductionState(false, 16));
-        assertEquals(1, inductionState(true, 15));
-        assertEquals(1, inductionState(true, 16));
+    @Test void inductionAcceptsPriorServerCodesWithoutStartingOnHeatAlone() {
+        assertFalse(furnaceRunning(-1, false, true));
+        assertEquals(START, inductionEvent(1));
+        assertTrue(furnaceRunning(inductionEvent(1), false, true));
+        assertTrue(furnaceRunning(inductionEvent(1), true, true));
+        assertEquals(IDLE, inductionEvent(0));
+        assertFalse(furnaceRunning(inductionEvent(0), true, true));
     }
 
     @Test void onlyTwoFlashMessagesAndTwentyCooldownTicksAreValid() {

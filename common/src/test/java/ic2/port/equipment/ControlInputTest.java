@@ -7,6 +7,19 @@ import static ic2.port.equipment.JetpackFlight.Pack.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ControlInputTest {
+    @Test void liftFadesOverTheLast25BlocksAtLegacyAltitudes() {
+        checkCeiling(ELECTRIC, 200, .14);
+        checkCeiling(BIOGAS, 256, .2);
+        checkCeiling(QUANTUM, 284, .2);
+    }
+
+    private static void checkCeiling(JetpackFlight.Pack pack, int ceiling, double full) {
+        for (int below : new int[]{26, 25, 10, 1, 0, -1}) {
+            var step = JetpackFlight.step(pack, 30000, 30000, false, false, true, false, 0, ceiling - below);
+            assertEquals(full * Math.clamp(below, 0, 25) / 25, step.velocityY(), 1e-7, pack + " at " + (ceiling - below));
+        }
+    }
+
     @Test void allSevenBitCombinationsRoundTripInLegacyKeyOrder() {
         assertEquals(1, pack(true, false, false, false, false, false, false));
         assertEquals(9, pack(true, false, false, true, false, false, false));
@@ -91,20 +104,20 @@ class ControlInputTest {
     }
 
     @Test void jetpacksShareControlsButKeepIndividualThrustLimitsAndCosts() {
-        var organic = JetpackFlight.step(BIOGAS, 30000, 30000, false, false, true, false, 0, 80, 256);
+        var organic = JetpackFlight.step(BIOGAS, 30000, 30000, false, false, true, false, 0, 80);
         assertEquals(2, organic.cost());
         assertEquals(.2, organic.velocityY(), 1e-6);
-        var low = JetpackFlight.step(BIOGAS, 3000, 30000, false, false, true, false, 0, 80, 256);
+        var low = JetpackFlight.step(BIOGAS, 3000, 30000, false, false, true, false, 0, 80);
         assertEquals(.1, low.velocityY(), 1e-6);
-        var hover = JetpackFlight.step(BIOGAS, 30000, 30000, false, true, false, true, -.25, 80, 256);
+        var hover = JetpackFlight.step(BIOGAS, 30000, 30000, false, true, false, true, -.25, 80);
         assertEquals(1, hover.cost());
         assertEquals(-.2, hover.velocityY(), 1e-6);
-        var quantum = JetpackFlight.step(QUANTUM, 10_000_000, 10_000_000, false, true, true, false, 0, 225, 256);
+        var quantum = JetpackFlight.step(QUANTUM, 10_000_000, 10_000_000, false, true, true, false, 0, 225);
         assertEquals(7, quantum.cost());
         assertEquals(.1, quantum.velocityY(), 1e-6);
         assertEquals(.8, quantum.forward(), 1e-6);
-        var electric = JetpackFlight.step(ELECTRIC, 30000, 30000, false, true, true, false, 0, 225, 256);
+        var electric = JetpackFlight.step(ELECTRIC, 30000, 30000, false, true, true, false, 0, 225);
         assertEquals(0, electric.velocityY(), 1e-6);
-        assertNull(JetpackFlight.step(BIOGAS, 0, 30000, false, true, true, false, 0, 80, 256));
+        assertNull(JetpackFlight.step(BIOGAS, 0, 30000, false, true, true, false, 0, 80));
     }
 }

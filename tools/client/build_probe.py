@@ -13,7 +13,7 @@ parser.add_argument("--out", type=Path, required=True)
 opts = parser.parse_args()
 fabric = opts.loader == "fabric"
 with tempfile.TemporaryDirectory() as d:
-    subprocess.run(["javac","-proc:none","-cp",opts.classpath,"-d",d,str(sources / "UXProbe.java"),str(sources / "AssetSetupProbe.java"),str(sources / "RecipeViewerProbe.java"),str(sources / "InteractionProbe.java"),str(sources / "CreativeProbe.java"),str(sources / "SurvivalSurvey.java"),str(sources / "CropSurvey.java"),str(sources / "ConstructionSurvey.java"),str(sources / "TerrainSurvey.java"),str(sources / "EffectsSurvey.java"),str(sources / "EquipmentProbe.java"),str(sources / "CellSurvey.java"),str(sources / "AdvancedSurvey.java"),str(sources / "ChargeSurvey.java"),str(sources / "MiningSurvey.java"),str(sources / "VehiclesProbe.java"),str(sources / "IconSurvey.java"),str(sources / "HandPoses.java"),str(sources / "HandsProbe.java"),str(sources / "GuiSurvey.java"),str(sources / "SlotProbe.java"),str(sources / "Multiplayer.java"),
+    subprocess.run(["javac","-proc:none","-cp",opts.classpath,"-d",d,str(sources / "UXProbe.java"),str(sources / "TapSurvey.java"),str(sources / "AssetSetupProbe.java"),str(sources / "RecipeViewerProbe.java"),str(sources / "InteractionProbe.java"),str(sources / "CreativeProbe.java"),str(sources / "SurvivalSurvey.java"),str(sources / "CropSurvey.java"),str(sources / "ConstructionSurvey.java"),str(sources / "TerrainSurvey.java"),str(sources / "EffectsSurvey.java"),str(sources / "DebrisSurvey.java"),str(sources / "WrenchSoundSurvey.java"),str(sources / "MachineSoundSurvey.java"),str(sources / "AudioOptionsSurvey.java"),str(sources / "AnimationSurvey.java"),str(sources / "EquipmentProbe.java"),str(sources / "CellSurvey.java"),str(sources / "CellSoundSurvey.java"),str(sources / "AdvancedSurvey.java"),str(sources / "ChargeSurvey.java"),str(sources / "ChargeVisualSurvey.java"),str(sources / "MiningSurvey.java"),str(sources / "VehiclesProbe.java"),str(sources / "IconSurvey.java"),str(sources / "FlatIconSurvey.java"),str(sources / "FlatPanel.java"),str(sources / "HandPoses.java"),str(sources / "HandsProbe.java"),str(sources / "GuiSurvey.java"),str(sources / "RotorClockSurvey.java"),str(sources / "AxisUvSurvey.java"),str(sources / "DeviceGaugeSurvey.java"),str(sources / "LoaderMapProbe.java"),str(sources / "ClickParityProbe.java"),str(sources / "SlotProbe.java"),str(sources / "Multiplayer.java"),
                     str(sources / ("FabricProbe.java" if fabric else "NeoProbe.java"))],check=True)
     with zipfile.ZipFile(opts.out, "w") as jar:
         if fabric:
@@ -33,6 +33,8 @@ versionRange="[0,)"
 ordering="AFTER"
 side="CLIENT"
 ''')
+        jar.writestr("assets/ic2probe/sounds.json",
+                     '{"metal.hit":{"sounds":[{"type":"event","name":"minecraft:block.metal.hit"}]}}')
         jar.writestr("assets/ic2probe/lang/en_us.json", '{"block.ic2probe.sample_panel":"Sample panel"}')
         jar.writestr("assets/ic2probe/lang/ru_ru.json", '{"block.ic2probe.sample_panel":"Пробная панель"}')
         jar.writestr("assets/ic2probe/blockstates/sample_panel.json",

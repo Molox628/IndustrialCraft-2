@@ -25,6 +25,8 @@ public final class NeoProbe extends Probe {
     };
 
     public NeoProbe(IEventBus bus) {
+        RubberProbe.growthEvent = NeoSaplingProbe::verify;
+        ConstructionProbe.tapEvent = NeoTapProbe::verify;
         register();
         bus.addListener(NeoTanksProbe::registerSample);
         bus.addListener(this::capabilities);

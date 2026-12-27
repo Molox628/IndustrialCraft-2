@@ -50,6 +50,7 @@ final class WrenchOverlay {
         for (Direction face : Direction.values())
             if (pipe ? TransportContent.canTargetPipe(context.level(),pos,face,held) : WrenchItem.accepts(state, face))
                 available |= 1 << Side.valueOf(face.name()).ordinal();
+        if (!pipe && available == 0) return;
         FRAMES.put(frame, new Preview(pos.immutable(), Side.valueOf(hit.getDirection().name()),
                 Side.valueOf(selected.name()), available));
     }

@@ -30,6 +30,8 @@ class ReplicatorWorkTest {
             int speed = Integer.parseInt(fields[0]);
             int ticks = Integer.parseInt(fields[2]);
             int tank = Integer.parseInt(fields[3]);
+            double rate = Double.parseDouble(fields[5]);
+            double energy = Double.parseDouble(fields[6]);
             if (fields[1].equals("1")) work = new ReplicatorWork();
             for (int i=1; i<=ticks; i++) {
                 // Simulate loading midway and just before paying the last amount.
@@ -46,15 +48,40 @@ class ReplicatorWorkTest {
                     assertEquals(previous,work.progressBuckets());
                     assertEquals(credit,work.creditBuckets());
                 }
-                var step = work.advance(12000,speed,tank);
+                var step = work.run(12000,speed,tank,energy);
                 assertNotNull(step,row);
+                assertEquals(energy-rate, step.energyLeft(), row);
+                int whole = (int) step.energyLeft();
+                energy = whole + ReplicatorWork.fraction(whole, step.energyLeft(), 2000000);
                 assertEquals(i==ticks,step.finished(),row);
                 tank -= step.drain();
             }
             assertEquals(0,tank,row);
             assertEquals(0,work.processed(),row);
             assertEquals(Double.parseDouble(fields[4]),work.creditBuckets(),row);
+            assertEquals(Double.parseDouble(fields[7]),energy,row);
         }
+    }
+
+    @Test void energyAndMatterMustBothBeAvailableBeforeAdvancing() {
+        var work = new ReplicatorWork();
+        assertNull(work.run(12000,1,1,819));
+        assertNull(work.run(12000,1,1,Math.nextDown(819.2)));
+        assertNull(work.run(12000,1,0,820));
+        assertNull(work.run(12000,256,1,2000000));
+        assertEquals(0,work.processed());
+        assertEquals(0,work.surplus());
+        assertEquals(0,work.run(12000,1,1,819.2).energyLeft());
+        double left = work.run(12000,1,0,820).energyLeft();
+        assertEquals(0.8,left,1e-12);
+        assertEquals(left,work.run(12000,0,0,512 + left).energyLeft());
+    }
+
+    @Test void oldEditedOrInvalidSavesCannotCreateCredit() {
+        assertEquals(0.75,ReplicatorWork.fraction(50,50.75,51));
+        for (double value : new double[]{50,49.5,51,51.25,Double.NaN,Double.POSITIVE_INFINITY})
+            assertEquals(0,ReplicatorWork.fraction(50,value,100));
+        assertEquals(0,ReplicatorWork.fraction(50,50.75,50));
     }
 
     @Test void diamondCarriesFractionIntoTheNextItem() {

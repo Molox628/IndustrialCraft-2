@@ -2,6 +2,15 @@ package ic2probe;
 
 import dev.architectury.event.events.client.ClientTickEvent;
 import ic2.port.MachineMenu;
+import ic2.port.automation.AutomationMenu;
+import ic2.port.automation.AutomationScreen;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.network.chat.Component;
+import ic2.port.client.MatterScreen;
+import ic2.port.matter.MatterLayout;
+import ic2.port.matter.MatterMenu;
+import static ic2.port.matter.MatterLayout.Field.*;
 import ic2.port.devices.DeviceLayout;
 import ic2.port.devices.DeviceMenu;
 import net.minecraft.world.item.Items;
@@ -59,6 +68,57 @@ final class Multiplayer {
         }
     }
 
+    // Read the synchronized container fields on both peers, independently of the server NBT.
+    private static int automationValue(AutomationMenu menu,int index) throws Exception {
+        var field=net.minecraft.world.inventory.AbstractContainerMenu.class.getDeclaredField("dataSlots");
+        field.setAccessible(true);
+        var slots=(java.util.List<?>)field.get(menu);
+        return ((net.minecraft.world.inventory.DataSlot)slots.get(index)).get();
+    }
+
+    private static boolean automation(Minecraft client,String phase) throws Exception {
+        if (!(client.gui.screen() instanceof AutomationScreen screen)
+                || !(client.player.containerMenu instanceof AutomationMenu menu) || client.gui.overlay()!=null) return false;
+        String[] parts=phase.split("[.]");
+        var block=client.level.getBlockState(new BlockPos(8,78,8)).getBlock();
+        if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).toString().equals("ic2:"+parts[1])
+                || automationValue(menu,13)!=Direction.SOUTH.get3DDataValue()) return false;
+        String title=screen.getTitle().getString();
+        if (!title.equals(block.getName().getString()) || title.isBlank() || !menu.getCarried().isEmpty())
+            throw new IllegalStateException("Automation title or cursor: "+title);
+        if (parts[0].equals("auto-read")) {
+            int value=automationValue(menu,Integer.parseInt(parts[3]));
+            if (value!=Integer.parseInt(parts[4])) return false;
+            System.out.println("IC2_AUTO_STATE "+title+" field "+parts[3]+"="+value);
+            return true;
+        }
+
+        // Use the centre of a GUI pixel to avoid rounding backwards at fractional window scales.
+        client.setLastInputType(net.minecraft.client.InputType.MOUSE);
+        double x=GuiSurvey.size(screen,"leftPos")+Integer.parseInt(parts[3])+.5;
+        double y=GuiSurvey.size(screen,"topPos")+Integer.parseInt(parts[4])+.5;
+        var mouse=new MouseButtonInfo(Integer.parseInt(parts[5]),0);
+        var window=client.getWindow();
+        client.mouseHandler.onMove(window.handle(),x*window.getScreenWidth()/window.getGuiScaledWidth(),
+                y*window.getScreenHeight()/window.getGuiScaledHeight(),0,0);
+        var child=screen.getChildAt(x,y).orElse(null);
+        String label=parts[6];
+        if (label.equals("gap")) {
+            if (child instanceof AbstractButton) throw new IllegalStateException("Unexpected hit "+phase);
+        } else {
+            if (!(child instanceof AbstractButton button)) throw new IllegalStateException("Missed control "+phase);
+            String key=label.equals("unit") ? "ic2.generic.text.mb" : "gui.ic2.automation."+label;
+            String text=Component.translatable(key).getString();
+            String expected=label.equals("unit") ? parts[7]+text : text;
+            String actual=button.getMessage().getString();
+            if (text.equals(key) || !expected.equals(actual)) throw new IllegalStateException(phase+" label "+actual);
+            System.out.println("IC2_AUTO_CLICK "+title+" "+actual+" native button "+mouse.button());
+        }
+        client.mouseHandler.onButton(window.handle(),mouse,1);
+        client.mouseHandler.onButton(window.handle(),mouse,0);
+        return true;
+    }
+
     static void init(String address) {
         if (!address.matches("127[.]0[.]0[.]1:[0-9]+")) throw new IllegalArgumentException(address);
         ClientTickEvent.CLIENT_POST.register(client -> {
@@ -72,16 +132,68 @@ final class Multiplayer {
                 String phase=Files.readString(file).strip();
                 if (phase.isEmpty() || phase.equals(last)) return;
                 var player=client.player;
-                if (phase.startsWith("open") || phase.startsWith("buy") || phase.startsWith("wrench.")) {
+                if (phase.equals("mfe-ready")) {
+                    var state=client.level.getBlockState(new BlockPos(8,78,8));
+                    if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals("ic2:mfe")
+                            || state.getValue(BlockStateProperties.FACING)!=Direction.SOUTH
+                            || !net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem())
+                            .toString().equals("ic2:electric_wrench")) return;
+                } else if (phase.equals("box-ready")) {
+                    if (!ic2.port.transport.TransportContent.isStorageBox(client.level.getBlockState(new BlockPos(8,78,8)))
+                            || !net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem())
+                            .toString().equals("ic2:electric_wrench")) return;
+                } else if (phase.startsWith("open") || phase.startsWith("buy") || phase.startsWith("wrench.")) {
                     if (phase.startsWith("wrench.")) {
                         var key=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
                         if (!key.toString().equals("ic2:"+phase.split("[.]")[1])) return;
                     }
                     if (player.distanceToSqr(8.5,78,10.5)>4 || client.gui.screen()!=null || client.gui.overlay()!=null) return;
                     BlockPos pos=new BlockPos(8,78,8);
-                    if (!client.level.getBlockState(pos).hasProperty(BlockStateProperties.LIT)) return;
+                    var state=client.level.getBlockState(pos);
+                    if (phase.endsWith(".box")) {
+                        if (!state.isAir() && !ic2.port.transport.TransportContent.isStorageBox(state)) return;
+                    } else if (phase.endsWith(".mfe")) {
+                        if (!state.isAir() && !net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock())
+                                .toString().equals("ic2:mfe")) return;
+                    } else if (!state.hasProperty(BlockStateProperties.LIT)) return;
                     var hit=new BlockHitResult(Vec3.atCenterOf(pos).add(0,0,.5),Direction.SOUTH,pos,false);
                     client.gameMode.useItemOn(player,InteractionHand.MAIN_HAND,hit);
+                } else if (phase.startsWith("stored-eu.")) {
+                    if (player.containerMenu == player.inventoryMenu || client.gui.screen() == null) return;
+                    var getter = player.containerMenu.getClass().getDeclaredMethod("exactEnergy");
+                    getter.setAccessible(true);
+                    double displayed = (Double)getter.invoke(player.containerMenu);
+                    if (displayed != 800.8000000000001) return;
+                    System.out.println("IC2_STORED_EU " + phase + " " + displayed);
+                } else if (phase.startsWith("auto-read.") || phase.startsWith("auto-click.")) {
+                    if (!automation(client,phase)) return;
+                } else if (phase.startsWith("uu-")) {
+                    if (!(player.containerMenu instanceof MatterMenu m) || !(client.gui.screen() instanceof MatterScreen)
+                            || !m.layout.name().equals(MatterLayout.REPLICATOR)) return;
+                    switch (phase) {
+                        case "uu-next" -> {
+                            if (m.value(SIZE)!=2) return;
+                            InteractionProbe.click(client,113,24,1);
+                        }
+                        case "uu-second" -> { if (m.value(INDEX)!=1) return; }
+                        case "uu-prev" -> InteractionProbe.click(client,84,24,0);
+                        case "uu-first" -> { if (m.value(INDEX)!=0 || m.value(EU)!=820) return; }
+                        case "uu-start" -> InteractionProbe.click(client,108,98,1);
+                        case "uu-stalled" -> {
+                            double amount=m.layout.displayedEnergy(m.value(EU),m.value(MASK));
+                            if (m.value(MODE)!=1 || m.value(TANK)!=119 || Math.abs(amount-.8)>1e-6) return;
+                        }
+                        case "uu-repeat" -> {
+                            if (m.value(SIZE)!=0) return;
+                            InteractionProbe.click(client,115,89,0);
+                        }
+                        case "uu-repeating" -> {
+                            if (m.value(MODE)!=2 || m.value(TANK)!=119 || m.value(SIZE)!=0) return;
+                        }
+                        case "uu-stop" -> InteractionProbe.click(client,82,89,0);
+                        case "uu-stopped" -> { if (m.value(MODE)!=0 || m.value(TANK)!=119) return; }
+                        default -> throw new IllegalStateException(phase);
+                    }
                 } else if (phase.startsWith("loaded") || phase.startsWith("take")) {
                     if (!(player.containerMenu instanceof MachineMenu m) || !m.name.equals("macerator")) return;
                     if (phase.startsWith("loaded")) {

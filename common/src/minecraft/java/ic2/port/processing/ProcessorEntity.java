@@ -42,7 +42,6 @@ public final class ProcessorEntity extends IndustrialInventory implements Energy
     @Override public NativeTank nativeTank() { return tankPort; }
 
     private final MachineProcessor machine;
-    private int soundState;
 
     @Override public boolean triggerEvent(int id, int data) {
         return AudioContent.receive(level, worldPosition, getBlockState(), id, data) || super.triggerEvent(id, data);
@@ -67,7 +66,7 @@ public final class ProcessorEntity extends IndustrialInventory implements Energy
                 && stack.getCount() == 1 && MachineCanner.PORTABLES.containsKey(item)) return item;
         if (!stack.getComponentsPatch().isEmpty()) return "";
         if (name.equals(MachineProcessor.INDUCTION) && (slot == 0 || slot == 2))
-            return MaterialContent.recipeKey(stack,item);
+            return MaterialContent.furnaceKey(stack,item);
         return item;
     }
 
@@ -143,10 +142,9 @@ public final class ProcessorEntity extends IndustrialInventory implements Energy
         if (moved > 0) entity.insertEu(moved);
         boolean powered = machine.induction() && EnergyNetwork.signal(level,pos,entity,5,7);
         boolean wasActive = state.getValue(BlockStateProperties.LIT);
-        int before = machine.energy();
         boolean active = machine.tick(entity,powered,wasActive);
-        if (machine.induction()) entity.soundState = AudioContent.induction(level, pos, state,
-                entity.soundState, active, before - machine.energy());
+        if (machine.smeltEvent() != MachineProcessor.SmeltEvent.NONE)
+            AudioContent.induction(level, pos, state, machine.smeltEvent() == MachineProcessor.SmeltEvent.START);
         for (int i=5; i < (machine.induction() ? 7 : 9); i++) {
             Upgrades.operate(level,pos,entity,i);
             if (machine.tank() != null) MachineContainers.fluidUpgrade(level,pos,entity,entity.getItem(i));

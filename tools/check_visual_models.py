@@ -86,6 +86,10 @@ def verify(files):
     check(set(opening["faces"]) == {"north", "south"} and
           all(face["texture"] == "#fluid" for face in opening["faces"].values()), "cell faces")
     for fluid in FLUIDS:
+        if fluid not in ("water", "lava"):
+            icon = model(item(fluid)["model"])
+            check(icon["textures"]["layer0"] == f"ic2:block/fluid/{fluid}_still" and
+                  icon["display"]["gui"] == {"rotation": [180, 0, 0]}, f"{fluid} inventory face")
         cell = ("cf" if fluid == "construction_foam" else fluid) + "_cell"
         layers = item(cell)
         check(layers["type"] == "minecraft:composite" and len(layers["models"]) == 2, cell)

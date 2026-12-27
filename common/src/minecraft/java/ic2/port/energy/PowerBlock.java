@@ -1,5 +1,6 @@
 package ic2.port.energy;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -23,7 +24,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
-final class PowerBlock extends BaseEntityBlock {
+final class PowerBlock extends IndustrialMachineBlock {
     final PowerUnit.Kind kind;
     PowerBlock(PowerUnit.Kind kind, Properties props) {
         super(props);
@@ -53,7 +54,7 @@ final class PowerBlock extends BaseEntityBlock {
     @Override protected boolean hasAnalogOutputSignal(BlockState state) { return !kind.transformer; }
     @Override protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction side) {
         return level.getBlockEntity(pos) instanceof PowerEntity entity
-                ? (int)(15L * entity.unit.energy() / kind.capacity) : 0;
+                ? StoredEnergy.comparator(entity.storedEu(), entity.storedFraction(), kind.capacity) : 0;
     }
     @Override protected boolean isSignalSource(BlockState state) { return !kind.transformer; }
     @Override protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction side) {
@@ -75,16 +76,16 @@ final class PowerBlock extends BaseEntityBlock {
     @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
         var drops = super.getDrops(state, context);
         if (!kind.transformer && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof PowerEntity entity) {
-            StorageSlots.retain(drops, this, entity.storedEu());
+            StorageSlots.retain(drops, this, entity.storedEu(), entity.storedFraction());
         }
         return drops;
     }
     @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (!kind.transformer && !level.isClientSide() && level.getBlockEntity(pos) instanceof PowerEntity entity) {
-            int amount = StorageSlots.retained(stack, kind.capacity);
-            if (amount > 0) {
-                entity.unit.restore(amount, 0);
+            double amount = StorageSlots.retainedExact(stack, kind.capacity);
+            if (amount > 0 && entity.unit.energy() == 0 && entity.unit.fraction() == 0) {
+                entity.unit.restore((int)amount, 0, amount - (int)amount);
                 entity.setChanged();
             }
         }

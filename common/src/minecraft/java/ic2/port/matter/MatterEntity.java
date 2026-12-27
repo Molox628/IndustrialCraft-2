@@ -14,6 +14,9 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import ic2.port.MachineContainers;
 import ic2.port.transport.Upgrades;
@@ -24,6 +27,7 @@ import static ic2.port.matter.MatterLayout.*;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,7 +36,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
 /** 0 feed, 1 product, 2 crystal or empty cell, 3 battery, 4 cell return, 5-8 upgrades. */
-final class MatterEntity extends IndustrialInventory implements EnergyNode, FluidPort, NativeTank.Owner, MatterMenu.Source {
+final class MatterEntity extends IndustrialInventory implements EnergyNode, FluidPort, NativeTank.Owner, MatterMenu.Source, AudioContent.MatterSource {
     private final NativeTank tankPort;
     @Override public NativeTank nativeTank() { return tankPort; }
 
@@ -42,10 +46,15 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
     private final int generationCost;
     private final List<String> patterns = new ArrayList<>();
     private int eu, lastEu, scrap, tank, scanTicks, selection, mode;
+    // Part of the energy buffer, independent of the selected pattern and mode.
+    private double fractionalEu;
     private final ReplicatorWork work = new ReplicatorWork();
     private String current = "";
+    private boolean patternValidated;
     private boolean paused;
+    private static final String SOUND = "ic2MatterAudio";
     private int soundState;
+    @Override public int matterSound() { return soundState; }
 
     MatterEntity(BlockPos pos, BlockState state) {
         super(MatterContent.type.get(), pos, state, 1);
@@ -121,7 +130,9 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
         int tier = kind.equals(GENERATOR) ? (int)ExperimentalConfig.number("balance/matterFabricatorTier", 3) : 4;
         return Math.clamp(tier + upgrades("ic2:transformer_upgrade"), 1, 13);
     }
-    @Override public int demandedEu() { return paused ? 0 : Math.max(0, capacity() - eu); }
+    @Override public int demandedEu() {
+        return paused ? 0 : Math.max(0, capacity() - eu - (fractionalEu > 0 ? 1 : 0));
+    }
     @Override public void insertEu(int amount) {
         if (amount < 0 || amount > demandedEu()) throw new IllegalArgumentException("Invalid EU transfer");
         eu += amount;
@@ -178,7 +189,9 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
     }
 
     @Override public boolean triggerEvent(int id, int data) {
-        return AudioContent.receive(level, worldPosition, getBlockState(), id, data) || super.triggerEvent(id, data);
+        if (!AudioContent.receive(level, worldPosition, getBlockState(), id, data)) return super.triggerEvent(id, data);
+        if (level.isClientSide() && id == AudioContent.MATTER_EVENT) soundState = data;
+        return true;
     }
 
     private boolean generate() {
@@ -273,6 +286,28 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
         return true;
     }
 
+    // The disk is a physical inventory slot and is dropped separately by Minecraft.
+    void packPatterns(ItemStack drop) {
+        if (!patterns.isEmpty()) CustomData.update(DataComponents.CUSTOM_DATA, drop,
+                tag -> tag.store("ic2Patterns", Codec.STRING.listOf(), patterns));
+    }
+
+    void restorePatterns(ItemStack stack) {
+        if (!patterns.isEmpty()) return;
+        var tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        readPatterns(tag.read("ic2Patterns", Codec.STRING.listOf()).orElse(List.of()));
+        if (!patterns.isEmpty()) setChanged();
+    }
+
+    private void readPatterns(List<String> stored) {
+        patterns.clear();
+        for (String id : stored) {
+            var key = Identifier.tryParse(id);
+            if (key != null && BuiltInRegistries.ITEM.getOptional(key).isPresent() && !patterns.contains(id))
+                patterns.add(id);
+        }
+    }
+
     private List<String> entries() {
         if (kind.equals(STORAGE)) return patterns;
         if (!kind.equals(REPLICATOR)) return List.of();
@@ -282,12 +317,14 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
 
     private String selected() {
         if (kind.equals(SCANNER)) return scanTicks == DURATION ? current : "";
+        if (kind.equals(REPLICATOR) && mode != 0 && patternValidated) return current;
         var entries = entries();
         return entries.isEmpty() ? "" : entries.get(selection >= entries.size() ? 0 : selection);
     }
 
     private void refresh() {
         var list = entries();
+        patternValidated = true;
         if (selection >= list.size()) selection = 0;
         String id = list.isEmpty() ? "" : list.get(selection);
         if (id.equals(current) && (!id.isEmpty() || mode == 0)) return;
@@ -318,7 +355,7 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
             mode = 0;
             work.reset();
         } else {
-            refresh();
+            if (mode == 0 || !patternValidated) refresh();
             if (current.isEmpty() || !Double.isFinite(WorldIndex.get(server).get(current))) return false;
             mode = event-3;
         }
@@ -329,7 +366,9 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
     private boolean replicate(ServerLevel server) {
         if (tank < 16000 && canPlaceItem(0,getItem(0)))
             tank += FluidSlots.exchange(this,0,4,false,UU,16000-tank);
-        refresh();
+        // Confirm the saved pattern on load. A running job then owns its choice
+        // even if the adjacent storage is removed or replaced before completion.
+        if (mode == 0 || !patternValidated) refresh();
         if (mode == 0 || current.isEmpty()) return false;
         String id = current;
         int speed = upgrades("ic2:overclocker_upgrade");
@@ -337,16 +376,16 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
         if (!fits(1, output)) return false;
         double price = WorldIndex.get(server).get(id);
         if (!work.releasePaidCopy(id, price, speed)) {
-            int demand = (int)Math.round(Math.min(Integer.MAX_VALUE, 512 * Math.pow(1.6, speed)));
-            if (eu < demand) return false;
-            var step = work.advance(price, speed, tank);
+            var step = work.run(price, speed, tank, eu + fractionalEu);
             if (step == null) return false;
             tank -= step.drain();
-            eu -= demand;
+            eu = (int) step.energyLeft();
+            fractionalEu = step.energyLeft() - eu;
             if (!step.finished()) return true;
         }
         add(1, output);
         if (mode == 1) mode = 0;
+        else refresh(); // Never substitute a newly selected, unpaid output for the completed one.
         return true;
     }
 
@@ -379,7 +418,8 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
             case COUNT -> 1;
             case COST -> Float.floatToIntBits((float)target());
             case STATE -> scanState.ordinal();
-            case MASK -> 0;
+            // Only the assembly bench uses this field as a stencil.
+            case MASK -> kind.equals(REPLICATOR) ? Float.floatToIntBits((float) fractionalEu) : 0;
         };
     }
 
@@ -387,9 +427,18 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
         return new MatterMenu(id,player,this);
     }
 
+    /** Initial chunk view only. Later changes use event 117; never send machine contents. */
+    @Override public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
+        if (!kind.equals(GENERATOR)) return super.getUpdateTag(registries);
+        var tag = new CompoundTag();
+        tag.putByte(SOUND, (byte)soundState);
+        return tag;
+    }
+
     @Override protected void saveAdditional(ValueOutput out) {
         super.saveAdditional(out);
         out.putInt("eu", eu); out.putInt("previous", lastEu); out.putInt("scrap", scrap);
+        if (fractionalEu > 0) out.putDouble("euExact", eu + fractionalEu);
         out.putInt("tank", tank); out.putInt("scan", scanTicks); out.putInt("selection", selection);
         out.putInt("mode", mode); out.putDouble("processed", work.processed()); out.putDouble("surplus", work.surplus());
         if (kind.equals(REPLICATOR) && !work.migrating()) {
@@ -402,9 +451,17 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
     }
 
     @Override protected void loadAdditional(ValueInput in) {
+        if (level != null && level.isClientSide() && kind.equals(GENERATOR)) {
+            int initial = in.getIntOr(SOUND, 0);
+            // The chunk may not be visible to getChunkNow until the snapshot has finished loading.
+            soundState = initial == 1 || initial == 2 ? initial : 0;
+            return;
+        }
         if (nativeTransferPending()) return;
         super.loadAdditional(in);
         eu = Math.clamp(in.getIntOr("eu", 0), 0, kind.equals(GENERATOR) ? 6 * generationCost : capacity());
+        fractionalEu = kind.equals(REPLICATOR)
+                ? ReplicatorWork.fraction(eu, in.getDoubleOr("euExact", eu), capacity()) : 0;
         lastEu = Math.clamp(in.getIntOr("previous", 0), 0, eu);
         scrap = Math.clamp(in.getIntOr("scrap", 0), 0, 54999);
         tank = Math.clamp(in.getIntOr("tank", 0), 0, tankCapacity());
@@ -414,17 +471,14 @@ final class MatterEntity extends IndustrialInventory implements EnergyNode, Flui
         work.load(in.getDoubleOr("processed", 0), in.getDoubleOr("surplus", 0),
                 in.getDoubleOr("uuProcessed", -1), in.getDoubleOr("extraUuStored", -1));
         current = in.getStringOr("current", "");
+        patternValidated = false;
         var saved = Identifier.tryParse(current);
         if (saved == null || BuiltInRegistries.ITEM.getOptional(saved).isEmpty()) current = "";
         if (kind.equals(SCANNER) && scanTicks == DURATION) {
             if (current.isEmpty()) { scanTicks = 0; scanState = Scan.IDLE; }
             else if (scanState != Scan.TRANSFER_ERROR) scanState = Scan.COMPLETED;
         }
-        patterns.clear();
-        for (String id : in.read("patterns", Codec.STRING.listOf()).orElse(List.of())) {
-            var key = Identifier.tryParse(id);
-            if (key != null && BuiltInRegistries.ITEM.getOptional(key).isPresent() && !patterns.contains(id)) patterns.add(id);
-        }
+        readPatterns(in.read("patterns", Codec.STRING.listOf()).orElse(List.of()));
         selection = Math.max(0,in.getIntOr("selection",0));
         if (kind.equals(STORAGE) && selection >= patterns.size()) selection = 0;
     }

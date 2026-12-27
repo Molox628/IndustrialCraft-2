@@ -52,7 +52,11 @@ public final class TankSprites {
     public static void drawColumn(GuiGraphicsExtractor g,String id,int amountMb,int x,int bottom,
                                   int width,float height) {
         if (id.isEmpty() || amountMb <= 0 || width <= 0 || height <= 0) return;
-        var material = resolve(NativeTank.resolve(id),DataComponentPatch.EMPTY,amountMb);
+        var fluid = NativeTank.resolve(id);
+        var water = fluid == Fluids.WATER ? TankWater.sprite() : null;
+        var material = water == null ? resolve(fluid,DataComponentPatch.EMPTY,amountMb) : new Material(water,-1);
+        // FluidSlot and TankGauge in 1.12.2 wrote the original water RGB without blending.
+        var pipeline = water == null ? GuiPipeline.TEXTURED : GuiPipeline.OPAQUE_TEXTURED_BACKGROUND;
         if (material == null) {
             g.fill(x,bottom-Math.round(height),x+width,bottom,0xff889299);
             return;
@@ -70,7 +74,7 @@ public final class TankSprites {
             float v = sprite.getV(1f-h/16f);
             for (int dx=0; dx<width; dx+=16) {
                 int w = Math.min(16,width-dx);
-                g.blit(GuiPipeline.TEXTURED,sprite.atlasLocation(),dx,0,sprite.getU0()*uv,v*uv,w,16,
+                g.blit(pipeline,sprite.atlasLocation(),dx,0,sprite.getU0()*uv,v*uv,w,16,
                         Math.round((sprite.getU(w/16f)-sprite.getU0())*uv),
                         Math.round((sprite.getV1()-v)*uv),uv,uv,material.tint());
             }

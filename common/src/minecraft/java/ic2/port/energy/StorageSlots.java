@@ -11,6 +11,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 
 /** Shared slot contract for the menu, automation and server ticks. */
 public final class StorageSlots {
@@ -37,37 +39,68 @@ public final class StorageSlots {
         return EnergizedItem.transfer(stack,tier,room,true);
     }
 
+    /** The two slots may exchange equal amounts. Their owner still has to save both stacks. */
+    public static double exchange(Container tile, int tier, double stored, int capacity) {
+        double afterCharge = EnergizedItem.exchange(tile.getItem(0), tier, stored, capacity, false);
+        double afterDischarge = EnergizedItem.exchange(tile.getItem(1), tier, afterCharge, capacity, true);
+        if (afterCharge != stored || afterDischarge != afterCharge) tile.setChanged();
+        return afterDischarge;
+    }
+
     /** The pad bypasses per-item transfer limits. Each stack gets at most two ticks of output. */
-    public static int chargePlayer(Player player, int tier, int stored) {
-        int remaining = stored;
+    public static double chargePlayer(Player player, int tier, double stored) {
+        double remaining = stored;
         for (var slot : ARMOR) remaining -= chargeWorn(player.getItemBySlot(slot), tier, remaining);
         for (var stack : player.getInventory().getNonEquipmentItems()) {
             if (remaining == 0) break;
             remaining -= chargeWorn(stack, tier, remaining);
         }
         if (remaining < stored) player.getInventory().setChanged();
-        return stored - remaining;
+        return remaining;
     }
 
-    private static int chargeWorn(ItemStack stack, int tier, int remaining) {
+    private static double chargeWorn(ItemStack stack, int tier, double remaining) {
         if (remaining <= 0 || stack.isEmpty() || !EnergizedItem.accepts(stack, tier, false)) return 0;
-        return EnergizedItem.addCraftingCharge(stack, StorageLayout.padOffer(tier, remaining));
+        double amount = StoredEnergy.movable(remaining, EnergizedItem.exactCharge(stack),
+                EnergizedItem.device(stack).capacity(), StorageLayout.padOffer(tier, Integer.MAX_VALUE));
+        return EnergizedItem.addCraftingCharge(stack, amount);
     }
 
-    public static void retain(List<ItemStack> drops, Block block, int eu) {
+    public static void saveFraction(ValueOutput out, double fraction) {
+        if (fraction > 0) out.putDouble("ic2EnergyFraction", fraction);
+    }
+
+    public static double readFraction(ValueInput in, int whole, int capacity) {
+        return StoredEnergy.fraction(whole, in.getDoubleOr("ic2EnergyFraction", 0), capacity);
+    }
+
+    public static void retain(List<ItemStack> drops, Block block, int eu, double fraction) {
         double ratio = Math.clamp(ExperimentalConfig.number("balance/energyRetainedInStorageBlockDrops", .8), 0, 1);
-        int retained = (int)(eu * ratio);
+        double retained = StoredEnergy.total(eu, fraction) * ratio;
         if (retained > 0) for (var stack : drops) {
             if (stack.getItem() == block.asItem() && stack.getCount() == 1) {
-                CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putInt("ic2StoredEu", retained));
+                CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
+                    tag.putInt("ic2StoredEu", (int)retained);
+                    double remainder = retained - (int)retained;
+                    if (remainder > 0) tag.putDouble("ic2StoredEuFraction", remainder);
+                    else tag.remove("ic2StoredEuFraction");
+                });
                 break;
             }
         }
     }
 
     public static int retained(ItemStack stack, int capacity) {
-        int stored = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getIntOr("ic2StoredEu", 0);
-        return stored > 0 && stored <= capacity ? stored : 0;
+        // The original BlockItem tooltip truncates to a whole EU.
+        return (int)retainedExact(stack, capacity);
+    }
+
+    public static double retainedExact(ItemStack stack, int capacity) {
+        var tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        double raw = tag.getDoubleOr("ic2StoredEu", -1);
+        if (!Double.isFinite(raw) || raw < 0 || raw > capacity || raw != (int)raw) return 0;
+        int stored = (int)raw;
+        return StoredEnergy.total(stored, StoredEnergy.fraction(stored, tag.getDoubleOr("ic2StoredEuFraction", 0), capacity));
     }
 
     private StorageSlots() {}

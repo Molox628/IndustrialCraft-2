@@ -1,5 +1,6 @@
 package ic2.port.transport;
 
+import ic2.port.materials.IndustrialMachineBlock;
 import ic2.api.transport.FluidPort;
 import ic2.port.materials.WrenchItem;
 import dev.architectury.registry.registries.DeferredRegister;
@@ -28,12 +29,16 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -41,6 +46,7 @@ import net.minecraft.world.phys.shapes.EntityCollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+import static net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
 
 public final class TransportContent {
     static RegistrySupplier<BlockEntityType<TransportEntity>> type;
@@ -64,10 +70,16 @@ public final class TransportContent {
         names.addAll(SIZES.keySet());
         names.add("teleporter");
         for (String name:names) {
-            RegistrySupplier<Block> block = blocks.register(name,() -> new Storage(name));
+            RegistrySupplier<Block> block = blocks.register(name,() -> switch (name) {
+                case "teleporter", "tank", "item_buffer" -> new FacingStorage(name);
+                default -> new Storage(name);
+            });
             if (name.endsWith("_storage_box")) BOXES.put(name,block);
         }
-        Map.of("tiny",4,"small",6,"medium",8,"large",10).forEach((size,width) -> {
+        // Assign the same raw block and item IDs on every JVM.
+        for (var entry : List.of(Map.entry("tiny",4), Map.entry("small",6), Map.entry("medium",8), Map.entry("large",10))) {
+            var size = entry.getKey();
+            int width = entry.getValue();
             for (String metal:new String[]{"bronze","steel"}) {
                 String name=metal+"_pipe_"+size;
                 int rate = (metal.equals("steel")?2:1) * switch (size) {
@@ -75,20 +87,36 @@ public final class TransportContent {
                 };
                 PIPES.put(name,blocks.register(name,()->new Pipe(name,width,rate,metal.equals("bronze") ? 0xae5111 : 0x808080)));
             }
-        });
+        }
         for (var entry:blocks) {
             String name=entry.getId().getPath();
             items.register(name,()-> {
-                var props = item(name).useBlockDescriptionPrefix();
+                var props = item(name).useBlockDescriptionPrefix().rarity(IndustrialMachineBlock.rarity(name));
+                if (BOXES.containsKey(name)) {
+                    return new StorageBoxItem(entry.get(),props,SIZES.get(name));
+                }
                 return TANKS.containsKey(name) ? new TankItem(entry.get(),props,TANKS.get(name))
                         : new BlockItem(entry.get(),props);
             });
         }
         transmitter=items.register("frequency_transmitter",()->new Item(item("frequency_transmitter").stacksTo(1)) {
+            // Sneaking bypasses Storage.useItemOn. Consume the block interaction here as well
+            // so that selecting a teleporter never falls through to the air-click reset.
+            @Override public InteractionResult useOn(UseOnContext context) {
+                var level = context.getLevel();
+                var pos = context.getClickedPos();
+                if (context.getPlayer() == null || !level.isLoaded(pos)
+                        || !(level.getBlockEntity(pos) instanceof TransportEntity unit)
+                        || !unit.name.equals("teleporter")) return InteractionResult.PASS;
+                unit.link(context.getItemInHand(),context.getPlayer());
+                return InteractionResult.SUCCESS;
+            }
             @Override public InteractionResult use(Level level,Player player,InteractionHand hand) {
-                if (!level.isClientSide()) {
-                    CustomData.update(DataComponents.CUSTOM_DATA,player.getItemInHand(hand),tag -> tag.remove("ic2Target"));
-                    player.sendOverlayMessage(Component.translatable("gui.ic2.unlink"));
+                var stack = player.getItemInHand(hand);
+                if (!level.isClientSide() && !player.isSpectator()
+                        && stack.getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY).copyTag().contains("ic2Target")) {
+                    clearTarget(stack);
+                    player.sendSystemMessage(Component.literal("Frequency Transmitter unlinked"));
                 }
                 return InteractionResult.SUCCESS;
             }
@@ -100,10 +128,63 @@ public final class TransportContent {
         });
         blocks.register(); items.register(); types.register();
     }
-    static final class Storage extends BaseEntityBlock {
+
+    static void clearTarget(ItemStack transmitter) {
+        CustomData.update(DataComponents.CUSTOM_DATA,transmitter,tag -> {
+            tag.remove("ic2Target");
+            tag.remove("ic2Dimension");
+        });
+    }
+
+    public static boolean isStorageBox(BlockState state) {
+        return state.getBlock() instanceof Storage block && block.name.endsWith("_storage_box");
+    }
+
+    static final class StorageBoxItem extends BlockItem {
+        private final int slots;
+
+        StorageBoxItem(Block block, Properties properties, int slots) {
+            super(block,properties);
+            this.slots = slots;
+        }
+
+        @Override public boolean canFitInsideContainerItems() { return false; }
+
+        @Override public InteractionResult place(BlockPlaceContext context) {
+            var stack = context.getItemInHand();
+            var contents = stack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY);
+            // BlockItem restores container components automatically, truncating oversized inventories.
+            if (contents.size() > slots || contents.size() > 0 && stack.getCount() != 1) return InteractionResult.FAIL;
+            return super.place(context);
+        }
+    }
+
+    static final class FacingStorage extends Storage {
+        FacingStorage(String name) {
+            super(name);
+            registerDefaultState(defaultBlockState().setValue(HORIZONTAL_FACING,Direction.NORTH));
+        }
+        @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block,BlockState> builder) {
+            super.createBlockStateDefinition(builder);
+            builder.add(HORIZONTAL_FACING);
+        }
+        @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
+            return defaultBlockState().setValue(HORIZONTAL_FACING,context.getHorizontalDirection().getOpposite());
+        }
+    }
+
+    static class Storage extends IndustrialMachineBlock {
         final String name;
+        private static Properties storageProperties(String name) {
+            var settings = Properties.of().setId(ResourceKey.create(Registries.BLOCK,id(name)));
+            return name.equals("wooden_storage_box") ? settings.mapColor(MapColor.WOOD).ignitedByLava() : settings.mapColor(MapColor.METAL);
+        }
+
         Storage(String name) {
-            super(Properties.of().setId(ResourceKey.create(Registries.BLOCK,id(name))).strength(switch (name) {
+            super(storageProperties(name)
+                    .sound(name.equals("wooden_storage_box") ? BlockSoundSets.WOOD
+                            : name.endsWith("_storage_box") ? BlockSoundSets.METAL : BlockSoundSets.STONE)
+                    .strength(switch (name) {
                         case "wooden_storage_box","iron_storage_box","bronze_storage_box" -> 1;
                         case "steel_tank" -> 4;
                         case "iridium_tank" -> 5;
@@ -130,8 +211,7 @@ public final class TransportContent {
             if (TANKS.containsKey(name) && level.getBlockEntity(pos) instanceof TransportEntity tank
                     && tank.bucket(player,hand,hit.getDirection(),stack)) return InteractionResult.SUCCESS;
             if (name.equals("teleporter") && stack.is(transmitter.get())) {
-                if (!level.isClientSide() && !player.isSpectator() && level.mayInteract(player,pos)
-                        && level.getBlockEntity(pos) instanceof TransportEntity tile) tile.link(stack,player);
+                if (level.getBlockEntity(pos) instanceof TransportEntity tile) tile.link(stack,player);
                 return InteractionResult.SUCCESS;
             }
             return super.useItemOn(stack,state,level,pos,player,hand,hit);
@@ -143,8 +223,36 @@ public final class TransportContent {
             }
             return InteractionResult.SUCCESS;
         }
+        private static void packBox(ItemStack drop, TransportEntity box) {
+            var components = box.collectComponents();
+            drop.copyFrom(DataComponents.CUSTOM_NAME, components);
+            drop.copyFrom(DataComponents.LOCK, components);
+            if (!box.isEmpty()) {
+                drop.copyFrom(DataComponents.CONTAINER, components);
+                drop.set(DataComponents.MAX_STACK_SIZE, 1);
+            }
+        }
+
+        @Override public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+            // Creative skips the usual loot roll. Keep occupied boxes portable like vanilla shulkers.
+            if (!level.isClientSide() && isStorageBox(state) && player.preventsBlockDrops()
+                    && level.getBlockEntity(pos) instanceof TransportEntity box && !box.isEmpty()) {
+                var drop = new ItemStack(this);
+                packBox(drop, box);
+                Block.popResource(level, pos, drop);
+            }
+            return super.playerWillDestroy(level,pos,state,player);
+        }
+
         @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder context) {
             var drops = super.getDrops(state,context);
+            if (isStorageBox(state) && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY)
+                    instanceof TransportEntity box && name.equals(box.name)) {
+                for (var drop : drops) if (drop.is(asItem()) && drop.getCount() == 1) {
+                    packBox(drop, box);
+                    break;
+                }
+            }
             if (name.endsWith("_tank") && context.getOptionalParameter(LootContextParams.BLOCK_ENTITY)
                     instanceof TransportEntity tank && tank.nativeTank.droppable() > 0) {
                 for (var drop : drops) if (drop.is(asItem()) && drop.getCount() == 1) {
@@ -230,7 +338,7 @@ public final class TransportContent {
     static final class Pipe extends PipeBlock implements EntityBlock {
         final int rate, tint;
         Pipe(String name,int width,int rate,int tint) {
-            super(width,Properties.of().setId(ResourceKey.create(Registries.BLOCK,id(name))).dynamicShape().noOcclusion().strength(1,5)
+            super(width,Properties.of().mapColor(MapColor.METAL).setId(ResourceKey.create(Registries.BLOCK,id(name))).dynamicShape().noOcclusion().strength(1,5)
                     .pushReaction(PushReaction.IMMOVEABLE));
             this.rate=rate;
             this.tint=0xff000000 | tint;
@@ -243,17 +351,25 @@ public final class TransportContent {
         }
         // TileEntityFluidPipe uses a plate one tenth of a block deep on each occupied face.
         private static final Map<Direction,VoxelShape> PLATES = Shapes.rotateAll(Block.box(0,0,0,16,16,1.6));
-        private VoxelShape coveredShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        // A cover on a disconnected port can still be selected and removed.
+        // Only the visual box used by the hit particle omits that plate.
+        VoxelShape hitShape(BlockState state, BlockGetter world, BlockPos pos) {
+            return coveredShape(state,world,pos,CollisionContext.empty(),true);
+        }
+
+        private VoxelShape coveredShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context,
+                                        boolean visual) {
             VoxelShape shape = super.getShape(state,world,pos,context);
             if (world.getBlockEntity(pos) instanceof TransportEntity pipe && pipe.coverMask() != 0) {
                 for (Direction face : Direction.values())
-                    if (pipe.covered(face)) shape = Shapes.or(shape,PLATES.get(face));
+                    if (pipe.covered(face) && (!visual || state.getValue(PROPERTY_BY_DIRECTION.get(face))))
+                        shape = Shapes.or(shape,PLATES.get(face));
             }
             return shape;
         }
 
         @Override protected VoxelShape getCollisionShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
-            return coveredShape(state,world,pos,context);
+            return coveredShape(state,world,pos,context,false);
         }
 
         @Override protected VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
@@ -264,7 +380,7 @@ public final class TransportContent {
                     if (WrenchItem.isPrecision(tool) || TransportEntity.coverTool(tool)) return Shapes.block();
                 }
             }
-            return coveredShape(state,world,pos,context);
+            return coveredShape(state,world,pos,context,false);
         }
 
         private static boolean connects(LevelReader level, BlockPos pos, Direction side, BlockPos neighbor, BlockState other) {

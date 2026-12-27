@@ -18,17 +18,28 @@ import net.minecraft.world.phys.Vec3;
 final class UXProbe {
     private static int ticks, step, sleep, initialMode;
     private static GuiSurvey survey;
+    private static TapSurvey tap;
     private static IconSurvey icons;
+    private static RotorClockSurvey rotorClock;
+    private static AxisUvSurvey axisUv;
+    private static FlatIconSurvey flatIcons;
     private static VehiclesProbe vehicles;
     private static MiningSurvey mining;
+    private static ChargeVisualSurvey chargeVisual;
     private static ChargeSurvey charges;
     private static AdvancedSurvey advanced;
+    private static CellSoundSurvey cellSounds;
     private static CellSurvey cells;
     private static HandsProbe hands;
     private static EquipmentProbe equipment;
     private static CropSurvey crops;
     private static TerrainSurvey terrain;
+    private static DebrisSurvey debris;
+    private static WrenchSoundSurvey wrenchSound;
     private static EffectsSurvey effects;
+    private static MachineSoundSurvey machineAudio;
+    private static AudioOptionsSurvey audioOptions;
+    private static AnimationSurvey animation;
     private static ConstructionSurvey construction;
     private static SurvivalSurvey survival;
     private static InteractionProbe interactions;
@@ -70,7 +81,79 @@ final class UXProbe {
         if (mc.getSingleplayerServer().getPlayerCount()!=1 || !mc.getSingleplayerServer().getWorldPath(
                 net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().equals(
                 mc.gameDirectory.toPath().resolve("saves/IC2Review").toAbsolutePath().normalize())) return;
-        if (icons==null && survey==null && vehicles==null && mining==null && charges==null && advanced==null && cells==null && equipment==null && hands==null && crops==null && terrain==null && effects==null && construction==null && survival==null && step==0 && (mc.gui.screen()!=null || mc.gui.overlay()!=null || ++ticks<25)) return;
+        if (tap==null && axisUv==null && rotorClock==null && flatIcons==null && icons==null && survey==null && vehicles==null && mining==null && chargeVisual==null && charges==null && advanced==null && cellSounds==null && cells==null && equipment==null && hands==null && crops==null && terrain==null && debris==null && wrenchSound==null && effects==null && machineAudio==null && audioOptions==null && animation==null && construction==null && survival==null && step==0 && (mc.gui.screen()!=null || mc.gui.overlay()!=null || ++ticks<25)) return;
+        if (Boolean.getBoolean("ic2.tapPackets")) {
+            try {
+                if (tap==null) tap=new TapSurvey();
+                if (tap.advance(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS tap packets");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL tap packets "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.rotorClock")) {
+            try {
+                if (rotorClock==null) rotorClock=new RotorClockSurvey();
+                if (rotorClock.advance(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS rotor clock");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL rotor clock "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.axisUv")) {
+            try {
+                if (axisUv==null) axisUv=new AxisUvSurvey();
+                if (axisUv.advance(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS axis UV");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL axis UV "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.chargeVisual")) {
+            try {
+                if (chargeVisual==null) chargeVisual=new ChargeVisualSurvey(mc);
+                if (chargeVisual.advance(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS charge visual");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL charge visual "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.flatIcons")) {
+            try {
+                if (flatIcons==null) {
+                    flatIcons=new FlatIconSurvey(mc);
+                    mc.gui.setScreen(flatIcons);
+                } else if (flatIcons.advance(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS flatIcons");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL flatIcons "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
         if (Boolean.getBoolean("ic2.vehicles")) {
             try {
                 if (vehicles==null) vehicles=new VehiclesProbe();
@@ -123,6 +206,20 @@ final class UXProbe {
             } catch (Throwable error) {
                 step=-1;
                 System.out.println("IC2_CLIENT_FAIL advanced "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.cellSounds")) {
+            try {
+                if (cellSounds==null) cellSounds=new CellSoundSurvey();
+                if (cellSounds.tick(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS cellSounds");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL cellSounds "+error);
                 error.printStackTrace();
             }
             return;
@@ -180,6 +277,65 @@ final class UXProbe {
             } catch (Throwable error) {
                 step=-1;
                 System.out.println("IC2_CLIENT_FAIL crops "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.machineAudio")) {
+            try {
+                if (machineAudio==null) machineAudio=new MachineSoundSurvey();
+                if (machineAudio.tick(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS machine audio");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL machine audio "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.audioOptions")) {
+            try {
+                if (audioOptions==null) audioOptions=new AudioOptionsSurvey(mc);
+                if (audioOptions.tick(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS audio options");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL audio options "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.animation")) {
+            try {
+                if (animation==null) animation=new AnimationSurvey();
+                if (animation.tick(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS animation");
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL animation "+error);
+                error.printStackTrace();
+            }
+            return;
+        }
+        if (Boolean.getBoolean("ic2.debris") || System.getProperty("ic2.wrenchAudio") != null) {
+            boolean particles = Boolean.getBoolean("ic2.debris");
+            String name = particles ? "debris" : "wrench";
+            try {
+                if (particles && debris==null) debris=new DebrisSurvey();
+                if (!particles && wrenchSound==null) wrenchSound=new WrenchSoundSurvey();
+                if (particles ? debris.tick(mc) : wrenchSound.tick(mc)) {
+                    step=-1;
+                    System.out.println("IC2_CLIENT_PASS "+name);
+                }
+            } catch (Throwable error) {
+                step=-1;
+                System.out.println("IC2_CLIENT_FAIL "+name+" "+error);
                 error.printStackTrace();
             }
             return;

@@ -56,7 +56,7 @@ public final class ClientAssets {
     }
 
     private static Pack pending() throws IOException {
-        return PendingResources.create(assets.spritePaths()
+        return ClientMemoryPack.pending(assets.spritePaths()
                 .map(path -> Identifier.fromNamespaceAndPath("ic2", path))
                 .collect(java.util.stream.Collectors.toUnmodifiableSet()), assets.placeholderLanguages());
     }
@@ -92,6 +92,7 @@ public final class ClientAssets {
             }
             GameData.activate(assets);
             output.accept(pack);
+            RubberFoliage.discover(Minecraft.getInstance(), output);
             status = Result.READY;
         } catch (IOException | RuntimeException e) {
             status = Result.DISK_ERROR;

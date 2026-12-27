@@ -44,10 +44,10 @@ record ChargedRecipe(CraftingRecipe delegate) implements CraftingRecipe {
 
     @Override public ItemStack assemble(CraftingInput input) {
         var result = delegate.assemble(input);
-        long charge = 0;
+        double charge = 0;
         for (int i = 0; i < input.size(); i++) {
             var stack = input.getItem(i);
-            if (!stack.isEmpty()) charge += EnergizedItem.charge(stack.copyWithCount(1));
+            if (!stack.isEmpty()) charge += EnergizedItem.exactCharge(stack.copyWithCount(1));
         }
         if (charge > 0) EnergizedItem.addCraftingCharge(result, charge);
         return result;

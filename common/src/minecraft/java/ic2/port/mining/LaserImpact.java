@@ -93,7 +93,7 @@ final class LaserImpact {
                 if (!place(level, pos, product)) Block.popResource(level, pos, product);
             }
         }
-        if (state.ignitedByLava() && level.getRandom().nextInt(10) == 0 && level.isEmptyBlock(pos)) {
+        if (level.getRandom().nextInt(10) == 0 && state.ignitedByLava() && level.isEmptyBlock(pos)) {
             var fire = BaseFireBlock.getState(level, pos);
             if (fire.canSurvive(level, pos)) level.setBlockAndUpdate(pos, fire);
         }

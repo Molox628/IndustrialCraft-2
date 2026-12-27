@@ -307,8 +307,24 @@ public final class ReactorEntity extends ReactorInventory implements EnergyNode,
         return repaired;
     }
 
+    // Delivery state only. It never enters saves, update tags or the energy calculation.
+    private int lastAudioBand = -1;
+    private static final String BAND_UPDATES = "ic2ReactorBands";
+    private boolean bandUpdates;
+
+    public boolean hasBandUpdates() { return bandUpdates; }
+
+    @Override public net.minecraft.nbt.CompoundTag getUpdateTag(net.minecraft.core.HolderGetter.Provider registries) {
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putBoolean(BAND_UPDATES, true);
+        return tag;
+    }
+
     @Override public boolean triggerEvent(int id, int data) {
-        return AudioContent.receive(level, worldPosition, getBlockState(), id, data) || super.triggerEvent(id, data);
+        if (!AudioContent.receive(level, worldPosition, getBlockState(), id, data)) return super.triggerEvent(id, data);
+        if (id == AudioContent.REACTOR_BAND) bandUpdates = true; // Valid client-only correction.
+        else lastAudioBand = AudioContent.reactorBand(level, worldPosition, getBlockState(), id, data, lastAudioBand);
+        return true;
     }
 
     private void updatePorts(boolean active) {
@@ -513,6 +529,12 @@ public final class ReactorEntity extends ReactorInventory implements EnergyNode,
     }
 
     @Override protected void loadAdditional(ValueInput in) {
+        if (level != null && level.isClientSide() && in.getBooleanOr(BAND_UPDATES, false)) {
+            bandUpdates = true;
+            return; // A capability hint, never a new sound or an inventory update.
+        }
+        // BlockEntity.loadStatic reads disk data before LevelChunk attaches its level.
+        if (level == null) lastAudioBand = 0;
         if (nativeTransferPending()) return;
         super.loadAdditional(in);
         EnergyNetwork.loadLoss(in, outputLoss);

@@ -1,15 +1,16 @@
 package ic2.port.client;
 
+import ic2.port.logic.GaugeUnits;
 import ic2.port.matter.MatterLayout;
 import ic2.port.matter.MatterMenu;
+import ic2.port.matter.MemoryReadout;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
-
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -21,7 +22,7 @@ import static ic2.port.matter.MatterLayout.Field.*;
 
 /** GuiMatter, GuiScanner, GuiPatternStorage, GuiReplicator and the two solid UU machines. */
 public final class MatterScreen extends IndustrialScreen<MatterMenu> {
-    private static final int INK = 0xff404040, GREEN = 0xff20eb3e, YELLOW = 0xffebec20, RED = 0xffd71010;
+    private static final int INK = 0xff404040, GREEN = 0xff20eb3e, YELLOW = 0xffebeb20, RED = 0xffd71010;
     private static final Identifier COMMON = texture("common"), INFO = texture("infobutton");
     private final Identifier background;
     private final List<Control> controls = new ArrayList<>();
@@ -61,7 +62,8 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
     private final class Control extends Button {
         final MatterLayout.Button spec;
         Control(MatterLayout.Button spec) {
-            super(leftPos+spec.x(),topPos+spec.y(),spec.width(),spec.height(),label(spec.label()),button -> {
+            // GuiElement.contains includes the final pixel. Keep the artwork at its native size.
+            super(leftPos+spec.x(),topPos+spec.y(),menu.layout.hitWidth(spec),spec.height()+1,label(spec.label()),button -> {
                 if (minecraft.gameMode != null) minecraft.gameMode.handleInventoryButtonClick(menu.containerId,spec.event());
             }, DEFAULT_NARRATION);
             this.spec = spec;
@@ -69,13 +71,18 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
             refresh();
         }
         void refresh() {
-            active = menu.enabled(spec.event()) && minecraft.player != null && !minecraft.player.isSpectator();
-            visible = !menu.layout.name().equals(SCANNER) || active;
+            visible = !menu.layout.name().equals(SCANNER) || menu.enabled(spec.event());
+            active = visible && minecraft.player != null && !minecraft.player.isSpectator();
+        }
+        @Override protected boolean isValidClickButton(MouseButtonInfo button) {
+            // Both mouse buttons send the same event on the original custom controls.
+            return super.isValidClickButton(button) || button.isRightMouse();
         }
         @Override protected void extractContents(GuiGraphicsExtractor g) {
             if (menu.layout.name().equals(SCANNER))
-                region(g,background,spec.x(),spec.y(),176,spec.event() == 0 ? 57 : 69,getWidth(),getHeight());
-            if (over(g,spec.x(),spec.y(),getWidth(),getHeight())) g.fill(getX(),getY(),getX()+getWidth(),getY()+getHeight(),0x70ffffff);
+                region(g,background,spec.x(),spec.y(),176,spec.event() == 0 ? 57 : 69,spec.width(),spec.height());
+            if (isMouseOver(g.mouseX(),g.mouseY()))
+                g.fill(getX(),getY(),getX()+spec.width(),getY()+spec.height(),0x80ffffff);
         }
     }
 
@@ -112,7 +119,8 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         if (width > 0 && height > 0) g.blit(GuiPipeline.TEXTURED,texture,leftPos+x,topPos+y,u,v,width,height,256,256);
     }
     private boolean over(GuiGraphicsExtractor g,int x,int y,int w,int h) {
-        return isHovering(x,y,w,h,g.mouseX(),g.mouseY());
+        int dx = g.mouseX()-leftPos-x, dy = g.mouseY()-topPos-y;
+        return dx >= 0 && dy >= 0 && dx <= w && dy <= h;
     }
     private void tip(GuiGraphicsExtractor g,int x,int y,int w,int h,Component value) {
         if (over(g,x,y,w,h)) g.setTooltipForNextFrame(value,g.mouseX(),g.mouseY());
@@ -122,17 +130,19 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         return Math.clamp((long)length*menu.value(value)/Math.max(1,menu.value(max)),0,length);
     }
     private void bolt(GuiGraphicsExtractor g,int x,int y) {
-        int h = scaled(EU,CAPACITY,13);
+        double charge = menu.layout.displayedEnergy(menu.value(EU),menu.value(MASK));
+        int capacity = menu.value(CAPACITY);
         region(g,COMMON,x-4,y-1,96,64,16,16);
-        region(g,COMMON,x,y+13-h,116,78-h,7,h);
-        tip(g,x-4,y-1,16,16,Component.literal(menu.value(EU)+" / "+menu.value(CAPACITY)+" EU"));
+        GaugeRenderer.fill(g,COMMON,leftPos+x,topPos+y,116,65,7,13,charge,capacity,true);
+        if (over(g,x,y,7,13)) g.setTooltipForNextFrame(Component.literal(GaugeUnits.energy(charge,capacity)),g.mouseX(),g.mouseY());
     }
     private void tank(GuiGraphicsExtractor g,int x,int y,int capacity) {
         int amount = menu.value(TANK);
         MachineTank.draw(g,leftPos+x,topPos+y,"ic2:uu_matter",amount,capacity);
-        if (over(g,x,y,20,55)) g.setComponentTooltipForNextFrame(font,List.of(
-                amount == 0 ? Component.translatable("gui.ic2.canner.empty") : MachineTank.name("ic2:uu_matter"),
-                Component.literal(amount+" / "+capacity+" mB")),g.mouseX(),g.mouseY());
+        if (over(g,x,y,20,55)) g.setTooltipForNextFrame(amount == 0
+                ? Component.translatable("gui.ic2.canner.empty")
+                : MachineTank.name("ic2:uu_matter").copy().append(": "+amount+" ").append(Component.translatable("gui.ic2.millibucket")),
+                g.mouseX(),g.mouseY());
     }
 
     private void generator(GuiGraphicsExtractor g) {
@@ -182,16 +192,12 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         if (item.isEmpty()) return;
         g.item(item,leftPos+x,topPos+y);
         g.itemDecorations(font,item,leftPos+x,topPos+y);
-        tip(g,x,y,16,16,item.getHoverName());
+        if (menu.layout.name().equals(BENCH)) tip(g,x,y,16,16,item.getHoverName());
     }
     private String uu() {
         double amount = Float.intBitsToFloat(menu.value(COST));
         if (!Double.isFinite(amount)) return "∞ B";
-        String suffix = amount < 1 ? " µB" : amount < 1000 ? " mB" : " B";
-        if (amount < 1) amount *= 1000;
-        else if (amount >= 1000) amount /= 1000;
-        var format = new java.text.DecimalFormat("0.###", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT));
-        return format.format(amount)+suffix;
+        return MemoryReadout.volume(amount);
     }
 
     private void scanner(GuiGraphicsExtractor g) {
@@ -220,14 +226,13 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         if (state == Scan.COMPLETED || state == Scan.TRANSFER_ERROR) {
             text(g,Component.literal(uu()+" UUM"),105,25,62,-1);
             g.text(font,"0 EU",leftPos+105,topPos+36,-1,false);
-            tip(g,102,21,66,24,preview().getHoverName());
         }
     }
 
     private void storage(GuiGraphicsExtractor g) {
         int size = menu.value(SIZE);
         String index = Math.min(menu.value(INDEX)+1,size)+" / "+size;
-        g.text(font,index,leftPos+(imageWidth-font.width(index))/2,topPos+30,INK,false);
+        g.text(font,index,leftPos+imageWidth/2-font.width(index)/2,topPos+30,INK,false);
         text(g,label("name"),10,48,69,-1);
         text(g,label("uu"),10,59,69,-1);
         text(g,label("eu"),10,70,69,-1);
@@ -244,9 +249,9 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         tank(g,27,30,16000);
         ItemStack item = preview();
         icon(g,item,91,17);
+        // The pattern cost is separate from the machine's per-tick energy consumption.
         if (!item.isEmpty() && over(g,91,17,16,16))
-            g.setComponentTooltipForNextFrame(font,List.of(item.getHoverName(),Component.literal(uu()+" · 0 EU")),
-                    g.mouseX(),g.mouseY());
+            g.setTooltipForNextFrame(item.getHoverName().copy().append(" UU: "+uu()+" EU: 0 EU"),g.mouseX(),g.mouseY());
         int mode = menu.value(MODE);
         if (mode == 0) text(g,label("waiting"),53,40,88,YELLOW);
         else text(g,Component.literal("UU:"+menu.value(PROGRESS)+"%  EU:0%  "+(mode==1 ? ">" : ">>")),53,40,88,GREEN);
@@ -278,7 +283,7 @@ public final class MatterScreen extends IndustrialScreen<MatterMenu> {
         }
         if (!upgrades.isEmpty()) {
             region(g,INFO,3,3,0,0,10,10);
-            if (over(g,0,0,13,13)) {
+            if (over(g,0,0,12,12)) {
                 var lines = new ArrayList<Component>();
                 lines.add(Component.translatable("gui.ic2.compatible_upgrades"));
                 for (String upgrade : upgrades) lines.add(Component.translatable("item.ic2."+upgrade));

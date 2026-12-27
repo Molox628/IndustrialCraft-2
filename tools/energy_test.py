@@ -26,15 +26,22 @@ def native(game):
           flush=True)
 
 
+def check_sink(game, pos, amount):
+    data = game.batch(f"data get block {pos}")
+    def number(field):
+        found = re.search(field + r": ([0-9.eE+-]+)", data)
+        return float(found[1]) if found else 0
+    assert "ic2Energy:" in data and abs(number("ic2Energy") + number("ic2EnergyFraction") - amount) < 1e-9, data
+
+
 def verify_lines(game, restored):
     for z, (name, packet) in SOURCES.items():
         block = name.split("[")[0]
-        residue = 10 if restored else 808
-        expected = (5 * packet - 1) if restored else 4 * packet
         marker = f"EU_{block}_{'RESTORED' if restored else 'START'}"
-        require(game, marker, f"data get block 3 303 {z}", f"data get block 5 303 {z}",
-                f"execute if block 3 303 {z} ic2:{block}{{ic2Energy:0,ic2LossMilli:{residue}}}"
-                f" if block 5 303 {z} ic2:cesu{{ic2Energy:{expected}}} run say {marker}")
+        require(game, marker, f"data get block 3 303 {z}",
+                f"execute if block 3 303 {z} ic2:{block}{{ic2Energy:0}}"
+                f" unless data block 3 303 {z} ic2LossMilli run say {marker}")
+        check_sink(game, f"5 303 {z}", (5 if restored else 4) * (packet - .202))
 
 
 def verify(target, java, logs):
@@ -56,11 +63,16 @@ def verify(target, java, logs):
                        "setblock 8 303 11 ic2:generator{ic2Energy:1,ic2Delay:0}",
                        "fill 9 303 11 13 303 11 ic2:insulated_copper_cable",
                        "setblock 14 303 11 ic2:cesu[facing=east]{ic2Delay:0}")
+            game.batch("setblock 8 303 5 ic2:batbox[facing=east]{ic2Energy:32,ic2Delay:0}",
+                       "setblock 9 303 5 ic2:insulated_copper_cable",
+                       "setblock 10 303 5 ic2:cesu[facing=east]{ic2Delay:0}")
             game.sprint(120)
+            check_sink(game, "10 303 5", 31.798)
+            check_sink(game, "5 303 11", 79.8)
             verify_lines(game, False)
             require(game, "EU_SMALL", "data get block 3 303 11", "data get block 5 303 11",
-                    "execute if block 3 303 11 ic2:generator{ic2Energy:0,ic2Fuel:0,ic2LossMilli:200}"
-                    " if block 5 303 11 ic2:cesu{ic2Energy:80}"
+                    "execute if block 3 303 11 ic2:generator{ic2Energy:0,ic2Fuel:0} unless data block 3 303 11 ic2LossMilli"
+                    " if block 5 303 11 ic2:cesu{ic2Energy:79}"
                     " if block 8 303 11 ic2:generator{ic2Energy:1} unless data block 8 303 11 ic2LossMilli"
                     " if block 14 303 11 ic2:cesu{ic2Energy:0} run say EU_SMALL")
         with server(home, command, logs / f"{target}-reload.log") as game:
@@ -74,8 +86,10 @@ def verify(target, java, logs):
                        "setblock 3 303 11 ic2:generator{ic2Energy:32,ic2Delay:0}")
             game.sprint(8)
             require(game, "EU_FRESH", "data get block 3 303 11", "data get block 5 303 11",
-                    "execute if block 3 303 11 ic2:generator{ic2Energy:0,ic2LossMilli:202}"
-                    " if block 5 303 11 ic2:cesu{ic2Energy:112} run say EU_FRESH")
+                    "execute if block 3 303 11 ic2:generator{ic2Energy:0} unless data block 3 303 11 ic2LossMilli"
+                    " if block 5 303 11 ic2:cesu{ic2Energy:111} run say EU_FRESH")
+            check_sink(game, "5 303 11", 111.598)
+            check_sink(game, "10 303 5", 31.798)
         print(f"PASS {target} fractional loss, 1 EU packets, unreachable demand, save, restart and replacement", flush=True)
 
 

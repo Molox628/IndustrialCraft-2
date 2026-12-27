@@ -64,9 +64,9 @@ public final class Radiation extends MobEffect {
                 player.removeEffect(effect());
                 if (seconds>amount) player.addEffect(new MobEffectInstance(effect(),20*(seconds-amount)));
                 stack.consume(amount,player);
-                AudioContent.play(level, player.blockPosition(), "Tools/eat.ogg");
+                AudioContent.manualEating(level);
             }
-            return InteractionResult.SUCCESS;
+            return InteractionResult.CONSUME;
         }
     }
 }

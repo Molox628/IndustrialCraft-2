@@ -123,10 +123,10 @@ def with_local_resources(files):
     if jar:
         with asset_index.archive(jar) as source:
             external = asset_index.assets(index, source)
-        print("PASS 1589 external resources verified against local IC2 JAR")
+        print(f"PASS {len(external)} external resources verified against local IC2 JAR")
     else:
         external = asset_index.assets(index)
-        print("PASS 1589 resource references, binary checks require IC2_ORIGINAL_JAR")
+        print(f"PASS {len(external)} resource references, binary checks require IC2_ORIGINAL_JAR")
     check(not (files.keys() & external.keys()), "originals in mod")
     combined.update(external)
     combined.update(imported_files(import_index(files[INDEX])))

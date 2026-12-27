@@ -17,7 +17,7 @@ public final class TerminalScreen extends IndustrialScreen<TerminalMenu> {
     private static final Identifier INFO=Identifier.parse("ic2:textures/gui/infobutton.png");
     private static final int ROW=11, HEIGHT=99;
     private final ItemStack wrench=new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("ic2:wrench")));
-    private int size,scroll,offset,selected;
+    private int size,scroll,offset;
     private boolean dragging;
 
     public TerminalScreen(TerminalMenu menu,Inventory inv,Component title) {
@@ -53,7 +53,6 @@ public final class TerminalScreen extends IndustrialScreen<TerminalMenu> {
         g.enableScissor(x+5,y+21,x+165,y+118);
         for (int i=scroll/ROW; i<size && i*ROW-scroll<HEIGHT; i++) {
             int top=y+22+i*ROW-scroll;
-            if (selected==i+1) g.fill(x+5,top-1,x+165,top+9,0xff5b687a);
             g.text(font,Component.translatable("gui.ic2.trading_terminal.trader",i+1),x+7,top,0xffffffff,false);
             g.fill(x+5,top+9,x+165,top+10,0xff000000);
         }
@@ -63,17 +62,11 @@ public final class TerminalScreen extends IndustrialScreen<TerminalMenu> {
     @Override public boolean mouseClicked(MouseButtonEvent event,boolean twice) {
         int x=(int)event.x()-leftPos,y=(int)event.y()-topPos;
         if (x>=156 && x<172 && y>=4 && y<20) {
-            if (event.hasShiftDown() && event.isLeftMouse()) {
+            if (event.hasAltDown() && event.isLeftMouse()) {
                 if (minecraft.gameMode!=null) minecraft.gameMode.handleInventoryButtonClick(menu.containerId,0);
             } else if (event.isLeftMouse() && size<Integer.MAX_VALUE/ROW-1) size++;
             else if (event.isRightMouse() && size>0) size--;
-            if (selected>size) selected=0;
             scroll=Math.min(scroll,maximum());
-            return true;
-        }
-        if (x>=5 && x<165 && y>=21 && y<118) {
-            int i=(scroll+y-20)/ROW;
-            selected=i<size ? i+1 : 0;
             return true;
         }
         if (x>=166 && x<171 && y>=thumbPosition() && y<thumbPosition()+thumb() && event.isLeftMouse()) {
